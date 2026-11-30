@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, error::Error, fs::File, io::Write, os::fd::AsFd};
+use std::{borrow::Cow, collections::BTreeMap, error::Error, fs::File, io::Write, os::fd::AsFd};
 
 use calloop::LoopHandle;
 use calloop_wayland_source::WaylandSource;
@@ -7,8 +7,8 @@ use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor::WlCompositor, wl_output, wl_region::WlRegion, wl_registry,
-        wl_shm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+        wl_buffer, wl_callback, wl_compositor::WlCompositor, wl_output, wl_region::WlRegion,
+        wl_registry, wl_shm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
     },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -42,6 +42,68 @@ struct Panel {
     configured: bool,
     dirty: bool,
     in_flight: usize,
+    frame_pending: bool,
+    pixels: Vec<u8>,
+    opacity: u8,
+}
+
+// ARGB8888 is premultiplied. Fade the color channels along with alpha to
+// preserve text antialiasing and transparent edges on any desktop background.
+fn with_opacity(pixels: &[u8], opacity: u8) -> Cow<'_, [u8]> {
+    match opacity {
+        255 => Cow::Borrowed(pixels),
+        0 => Cow::Owned(vec![0; pixels.len()]),
+        alpha => Cow::Owned(
+            pixels
+                .iter()
+                .map(|&v| ((u16::from(v) * u16::from(alpha) + 127) / 255) as u8)
+                .collect(),
+        ),
+    }
+}
+
+impl Panel {
+    fn attach(
+        &mut self,
+        shm: &wl_shm::WlShm,
+        queue: &QueueHandle<Display>,
+        id: u32,
+        scale: u32,
+        opacity: u8,
+    ) -> Result<()> {
+        let scale = i32::try_from(scale)?;
+        let width = i32::try_from(i64::from(self.size.0) * i64::from(scale))?;
+        let height = i32::try_from(i64::from(self.size.1) * i64::from(scale))?;
+        let stride = width.checked_mul(4).ok_or("panel row is too wide")?;
+        let len = height
+            .checked_mul(stride)
+            .filter(|&len| len > 0)
+            .ok_or("invalid panel dimensions")?;
+        if self.pixels.len() != len as usize {
+            return Err("incorrect renderer buffer length".into());
+        }
+
+        let mut file = File::from(memfd_create("glance-panel", MemfdFlags::CLOEXEC)?);
+        file.write_all(&with_opacity(&self.pixels, opacity))?;
+        let pool = shm.create_pool(file.as_fd(), len, queue, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wl_shm::Format::Argb8888,
+            queue,
+            (id, self.surface.clone()),
+        );
+        pool.destroy();
+        self.surface.set_buffer_scale(scale);
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface
+            .damage(0, 0, self.size.0 as i32, self.size.1 as i32);
+        self.in_flight += 1;
+        self.opacity = opacity;
+        Ok(())
+    }
 }
 
 impl Drop for Panel {
@@ -99,6 +161,8 @@ impl Display {
     pub fn update(
         &mut self,
         dirty: bool,
+        opacity: u8,
+        animating: bool,
         size_for: impl Fn(&str) -> Option<Size>,
         mut render: impl FnMut(&str, u32) -> Result<Vec<u8>>,
     ) -> Result<()> {
@@ -139,6 +203,9 @@ impl Display {
                     configured: false,
                     dirty: true,
                     in_flight: 0,
+                    frame_pending: false,
+                    pixels: Vec::new(),
+                    opacity: 0,
                 }
             });
             if size != panel.size {
@@ -147,41 +214,27 @@ impl Display {
                 panel.dirty = true;
             }
             panel.dirty |= dirty;
-            if !panel.configured || !panel.dirty || panel.in_flight >= 2 {
+            if !panel.configured || (animating && panel.frame_pending) || panel.in_flight >= 2 {
                 continue;
             }
-            let scale = i32::try_from(output.scale)?;
-            let width = i32::try_from(i64::from(size.0) * i64::from(scale))?;
-            let height = i32::try_from(i64::from(size.1) * i64::from(scale))?;
-            let stride = width.checked_mul(4).ok_or("panel row is too wide")?;
-            let len = height
-                .checked_mul(stride)
-                .filter(|&len| len > 0)
-                .ok_or("invalid panel dimensions")?;
-            let pixels = render(name, output.scale)?;
-            if pixels.len() != len as usize {
-                return Err("incorrect renderer buffer length".into());
+            if panel.dirty || panel.opacity != opacity {
+                if panel.dirty {
+                    panel.pixels = render(name, output.scale)?;
+                    panel.dirty = false;
+                }
+                panel.attach(&self.shm, &self.queue, id, output.scale, opacity)?;
+            } else if !animating {
+                continue;
             }
-
-            let mut file = File::from(memfd_create("glance-panel", MemfdFlags::CLOEXEC)?);
-            file.write_all(&pixels)?;
-            let pool = self.shm.create_pool(file.as_fd(), len, &self.queue, ());
-            let buffer = pool.create_buffer(
-                0,
-                width,
-                height,
-                stride,
-                wl_shm::Format::Argb8888,
-                &self.queue,
-                (id, panel.surface.clone()),
-            );
-            pool.destroy();
-            panel.surface.set_buffer_scale(scale);
-            panel.surface.attach(Some(&buffer), 0, 0);
-            panel.surface.damage(0, 0, size.0 as i32, size.1 as i32);
+            if animating {
+                // Even if two nearby samples round to the same opacity, request
+                // the next frame so the fade keeps advancing.
+                panel
+                    .surface
+                    .frame(&self.queue, (id, panel.surface.clone()));
+                panel.frame_pending = true;
+            }
             panel.surface.commit();
-            panel.in_flight += 1;
-            panel.dirty = false;
         }
         Ok(())
     }
@@ -270,6 +323,23 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for Display {
     }
 }
 
+impl Dispatch<wl_callback::WlCallback, (u32, WlSurface)> for Display {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        (id, surface): &(u32, WlSurface),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let Some(panel) = state.outputs.get_mut(id).and_then(|o| o.panel.as_mut())
+            && &panel.surface == surface
+        {
+            panel.frame_pending = false;
+        }
+    }
+}
+
 impl Dispatch<wl_buffer::WlBuffer, (u32, WlSurface)> for Display {
     fn event(
         state: &mut Self,
@@ -296,3 +366,7 @@ delegate_noop!(Display: ignore ZwlrLayerShellV1);
 delegate_noop!(Display: ignore WlShmPool);
 delegate_noop!(Display: ignore WlRegion);
 delegate_noop!(Display: ignore WlSurface);
+
+#[cfg(test)]
+#[path = "../tests/display/opacity.rs"]
+mod tests;

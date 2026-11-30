@@ -33,7 +33,11 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn visible(&self) -> bool {
-        self.active_modifiers & self.mod_mask != 0 && !self.locked && !self.passthrough
+        self.active_modifiers & self.mod_mask != 0 && self.allows_overlay()
+    }
+
+    pub fn allows_overlay(&self) -> bool {
+        !self.locked && !self.passthrough
     }
 
     /// Active connectors with their allocated workspaces, including visible empty workspaces.

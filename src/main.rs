@@ -1,4 +1,7 @@
+mod fade;
+
 use calloop::{EventLoop, channel};
+use fade::Fade;
 use glance::{
     display::Display,
     metrics::{self, Collectors, Metrics, Update},
@@ -18,6 +21,7 @@ enum Event {
 
 struct App {
     display: Display,
+    fade: Fade,
     panels: BTreeMap<String, Vec<(u32, bool)>>,
     metrics: Metrics,
     clock: (String, String),
@@ -30,38 +34,53 @@ struct App {
 impl App {
     fn event(&mut self, event: Event) {
         match event {
-            Event::Desktop(state) => {
-                let panels = if state.visible() {
-                    state.panels()
-                } else {
-                    BTreeMap::new()
-                };
-                if panels == self.panels {
-                    return;
-                }
-                if self.panels.is_empty() && !panels.is_empty() {
-                    self.generation += 1;
-                    self.collectors.refresh(self.generation);
-                    self.update_clock();
-                } else if panels.is_empty() {
-                    self.collectors.hide();
-                    self.next_minute = None;
-                    // Keep the battery row at its last known height until the next probe.
-                    self.metrics = Metrics {
-                        battery: self.metrics.battery,
-                        ..Metrics::default()
-                    };
-                }
-                self.panels = panels;
-                self.dirty = true;
-            }
+            Event::Desktop(state) => self.desktop(state, Instant::now()),
             Event::Metric(generation, update)
-                if generation == self.generation && !self.panels.is_empty() =>
+                if generation == self.generation && self.fade.visible() =>
             {
                 update.apply(&mut self.metrics);
                 self.dirty = true;
             }
             Event::Metric(..) => {}
+        }
+    }
+
+    fn desktop(&mut self, state: Desktop, now: Instant) {
+        let panels = state.panels();
+        let permitted = state.allows_overlay() && !panels.is_empty();
+        let show = state.visible() && permitted;
+
+        if show != self.fade.visible() {
+            if show {
+                if self.fade.deadline(now).is_none() {
+                    // Keep the last known panel height until the new battery reading arrives.
+                    self.metrics = Metrics {
+                        battery: self.metrics.battery,
+                        ..Metrics::default()
+                    };
+                }
+                self.generation += 1;
+                self.collectors.refresh(self.generation);
+                self.update_clock();
+            } else {
+                self.collectors.hide();
+                self.next_minute = None;
+            }
+            self.fade.set_visible(show, now);
+        }
+
+        if !permitted {
+            // A lock, passthrough or subscription loss clears even an in-progress fade.
+            self.fade = Fade::default();
+            self.panels.clear();
+        } else if show {
+            if self.panels != panels {
+                self.panels = panels;
+                self.dirty = true;
+            }
+        } else {
+            // Freeze the last visible contents on release, but drop removed outputs.
+            self.panels.retain(|name, _| panels.contains_key(name));
         }
     }
 
@@ -75,9 +94,15 @@ impl App {
         self.dirty = true;
     }
 
-    fn draw(&mut self) -> Result<(), Box<dyn Error>> {
+    fn draw(&mut self, now: Instant) -> Result<(), Box<dyn Error>> {
+        let animating = self.fade.deadline(now).is_some();
+        if !animating && !self.fade.visible() {
+            self.panels.clear();
+        }
         self.display.update(
             std::mem::take(&mut self.dirty),
+            self.fade.opacity(now),
+            animating,
             |name| {
                 self.panels
                     .get(name)
@@ -115,6 +140,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _subscription = stile::subscribe(move |state| tx.send(Event::Desktop(state)).is_ok());
     let mut app = App {
         display,
+        fade: Fade::default(),
         collectors,
         panels: BTreeMap::new(),
         metrics: Metrics::default(),
@@ -124,14 +150,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         dirty: false,
     };
     loop {
-        let timeout = app
-            .next_minute
-            .map(|t| t.saturating_duration_since(Instant::now()));
-        events.dispatch(timeout, &mut app)?;
-        if app.next_minute.is_some_and(|t| Instant::now() >= t) {
+        let now = Instant::now();
+        if app.next_minute.is_some_and(|t| now >= t) {
             app.update_clock();
         }
-        app.draw()?;
+        app.draw(now)?;
+        // Frame callbacks wake the loop during a fade. Its deadline also fires
+        // when an obscured output receives no callbacks.
+        let next = app
+            .next_minute
+            .into_iter()
+            .chain(app.fade.deadline(now))
+            .min();
+        let timeout = next.map(|t| t.saturating_duration_since(Instant::now()));
+        events.dispatch(timeout, &mut app)?;
     }
 }
 
