@@ -18,7 +18,7 @@ Glance uses one built-in layout on every active monitor. Place a compact, dark, 
 
 Below the divider, align the Disk, Mem and Load rows in that order. Display disk and memory as used/total GiB. Fill the left side of each meter with the used share in green for disk and blue for memory. The gray remainder on the right shows available capacity. The purple load meter shows one-minute load relative to CPU capacity.
 
-The footer shows negotiated link speed, the Tailscale mark beside the local hostname, and output volume or mute, separated by vertical rules. Keep the hostname visible when Tailscale is offline or unavailable. On the nine-dot mark, the middle row and bottom-center dot are white when connected and red when disconnected. The other five dots stay gray. If status is unavailable, draw all nine dots in gray. Set the local date beneath the footer at the lower right.
+The footer shows negotiated link speed, the Tailscale mark beside the local hostname, and output volume or mute, separated by vertical rules. Draw the middle row and bottom-center dot of the Tailscale mark in white and the other five dots in gray. When disconnected, draw a red diagonal slash across the mark. If status is unavailable, show a dash beside the hostname. Set the local date beneath the footer at the lower right.
 
 ### Original layout references
 
@@ -60,7 +60,7 @@ Build the subscription reader and workspace grouping first, then connect them to
 
 - Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should hide both panels immediately.
 
-- Render both network layouts with fixed inputs. Inspect the Wi-Fi screenshot for speed above the SSID and four red dots beside the hostname. In the Ethernet case, check the single-line speed and four white dots. Verify each capacity meter’s colored fraction matches the fraction in its used/total label.
+- Render both network layouts with fixed inputs. In the Wi-Fi fixture, check the speed above the SSID and the red slash across the disconnected Tailscale mark. In the Ethernet fixture, check the single-line speed and the plain white-and-gray connected mark. Verify each capacity meter’s colored fraction matches the fraction in its used/total label.
 
 ## Success criteria
 

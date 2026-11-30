@@ -72,7 +72,7 @@ enum Icon {
     Load,
     Ethernet,
     Wifi,
-    Tailscale,
+    Tailscale { connected: bool },
     Speaker(bool),
 }
 
@@ -144,16 +144,21 @@ fn icon(ctx: &Context, kind: Icon, x: f64, center_y: f64, tint: u32) -> DrawResu
             ctx.arc(12.0, 19.8, 1.6, 0.0, TAU);
             ctx.fill()?;
         }
-        Icon::Tailscale => {
+        Icon::Tailscale { connected } => {
             for row in 0..3 {
                 for col in 0..3 {
                     let active = row == 1 || (row == 2 && col == 1);
-                    color(ctx, if active { tint } else { MUTED_DOT });
+                    color(ctx, if active { WHITE } else { MUTED_DOT });
                     let cx = 3.5 + f64::from(col) * 8.5;
                     let cy = 3.5 + f64::from(row) * 8.5;
                     ctx.arc(cx, cy, 2.85, 0.0, TAU);
                     ctx.fill()?;
                 }
+            }
+            if !connected {
+                color(ctx, RED);
+                ctx.set_line_width(3.0);
+                line(ctx, &[(0.0, 24.0), (24.0, 0.0)])?;
             }
         }
         Icon::Speaker(muted) => {
@@ -277,12 +282,11 @@ fn footer(ctx: &Context, m: &Metrics) -> DrawResult {
     for x in [165.0, 300.0] {
         line(ctx, &[(x, 193.0), (x, 220.0)])?;
     }
-    let tint = match m.tailscale {
-        Some(true) => WHITE,
-        Some(false) => RED,
-        None => MUTED_DOT,
-    };
-    icon(ctx, Icon::Tailscale, 184.0, 207.0, tint)?;
+    if let Some(connected) = m.tailscale {
+        icon(ctx, Icon::Tailscale { connected }, 184.0, 207.0, WHITE)?;
+    } else {
+        left(184.0, 20.0).draw(ctx, "—", 207.0, 16.0, DIM)?;
+    }
     left(212.0, 81.0).draw(
         ctx,
         m.hostname.as_deref().unwrap_or("—"),

@@ -68,24 +68,33 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
             );
         }
     }
-    let active = match m.tailscale {
-        Some(true) => WHITE,
-        Some(false) => RED,
-        None => MUTED_DOT,
-    };
-    let dots = [
-        [MUTED_DOT, MUTED_DOT, MUTED_DOT],
-        [active, active, active],
-        [MUTED_DOT, active, MUTED_DOT],
-    ];
-    for (y, row) in [201, 207, 214].into_iter().zip(dots) {
-        for (x, tint) in [187, 193, 200].into_iter().zip(row) {
-            assert_eq!(
-                sample(x, y + h - HEIGHT),
-                0xff000000 | tint,
-                "{name}: dot at {x},{y}"
-            );
+    let icon_pixel = |x, y| sample(x, y + h - HEIGHT) & 0xffffff;
+    if let Some(connected) = m.tailscale {
+        let dots = [
+            [MUTED_DOT, MUTED_DOT, MUTED_DOT],
+            [WHITE, WHITE, WHITE],
+            [MUTED_DOT, WHITE, MUTED_DOT],
+        ];
+        for (row, y) in [201, 207, 214].into_iter().enumerate() {
+            for (col, x) in [187, 193, 200].into_iter().enumerate() {
+                if connected || row + col != 2 {
+                    assert_eq!(icon_pixel(x, y), dots[row][col], "{name}: dot at {x},{y}");
+                }
+            }
         }
+    } else {
+        assert!(
+            (200..215).any(|y| (187..197).all(|x| icon_pixel(x, y) != icon_pixel(181, y))),
+            "{name}: missing dash"
+        );
+    }
+    // Sample across the entire diagonal, including the gaps between dots.
+    for x in 185..202 {
+        assert_eq!(
+            icon_pixel(x, 400 - x) == RED,
+            m.tailscale == Some(false),
+            "{name}: slash at {x}"
+        );
     }
 
     if let Some(dir) = std::env::var_os("GLANCE_SCREENSHOT_DIR") {
