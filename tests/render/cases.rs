@@ -30,7 +30,8 @@ fn station(wifi: bool) -> Metrics {
 
 fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) {
     let mut image = surface(workspaces, m, "10:37", "Mon 30 Nov", scale).unwrap();
-    let (w, h) = size(workspaces);
+    let (w, h) = size(workspaces, m.battery.is_some());
+    let header_extra = h - base_height(m.battery.is_some());
     let stride = image.stride() as usize;
     assert_eq!(image.width() as u32, w * scale);
     assert_eq!(image.height() as u32, h * scale);
@@ -44,7 +45,7 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
     for (_, selected, x, row, width) in workspace_tiles(workspaces) {
         assert!(x + width <= 305.0, "workspace overlaps the clock");
         assert!(
-            33 + row * 36 + 17 < h - HEIGHT + 62,
+            33 + row * 36 + 17 < header_extra + 62,
             "workspace overlaps the divider"
         );
         assert_eq!(sample(x as u32 + 7, 20 + row * 36) == 0xfff0f0f2, selected);
@@ -63,9 +64,34 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
                 0x3d424c
             };
             assert_eq!(
-                sample(x, y + h - HEIGHT),
+                sample(x, y + header_extra),
                 0xff000000 | expected,
                 "{name}: meter at {x},{y}"
+            );
+        }
+    }
+    if let Some(battery) = &m.battery {
+        let fraction = f64::from(battery.percent.unwrap_or(0)) / 100.0;
+        if battery.charging {
+            // The bolt crosses the center, with open space to its left.
+            assert_eq!(sample(30, 194 + header_extra), 0xff000000 | LIME);
+            assert_eq!(
+                sample(26, 194 + header_extra),
+                sample(45, 194 + header_extra)
+            );
+        } else if fraction > 0.5 {
+            assert_eq!(sample(26, 194 + header_extra), 0xff000000 | WHITE);
+        }
+        for x in [264, 356, 375, 390] {
+            let expected = if f64::from(x - 251) / 146.0 < fraction {
+                LIME
+            } else {
+                0x3d424c
+            };
+            assert_eq!(
+                sample(x, 194 + header_extra),
+                0xff000000 | expected,
+                "{name}: battery meter"
             );
         }
     }
@@ -135,7 +161,7 @@ fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions
         .into_iter()
         .map(|n| (n, n == u32::MAX))
         .collect();
-    assert!(size(&workspaces).1 > HEIGHT);
+    assert!(size(&workspaces, false).1 > HEIGHT);
     check_panel("long-ssid-many-workspaces-DP-1", &workspaces, &m, 1);
     check_panel(
         "empty-workspace-missing-status-HDMI-A-1",
@@ -167,4 +193,52 @@ fn hostname_label_is_independent_of_tailscale_state() {
     }
     metrics.hostname = Some("laptop".into());
     assert_ne!(desk, label(&metrics));
+}
+
+#[test]
+fn charging_and_discharging_battery_panels() {
+    let workspaces = [(1, false), (2, true), (3, false), (4, false), (5, false)];
+    assert_eq!(size(&workspaces, false), (420, 264));
+    assert_eq!(size(&workspaces, true), (420, 298));
+    let mut m = station(true);
+    m.tailscale = Some(true);
+    for (case, charging) in [
+        ("battery-charging-eDP-1", true),
+        ("battery-discharging-eDP-1", false),
+    ] {
+        m.battery = Some(Battery {
+            percent: Some(78),
+            charging,
+            minutes: Some(200),
+        });
+        for scale in [1, 2] {
+            check_panel(case, &workspaces, &m, scale);
+        }
+    }
+    let wrapped: Vec<_> = (1..=15).map(|n| (n, n == 2)).collect();
+    m.battery = Some(Battery {
+        percent: Some(100),
+        charging: false,
+        minutes: Some(779),
+    });
+    assert!(size(&wrapped, true).1 > 298);
+    check_panel("full-battery-long-estimate-wrapped-DP-1", &wrapped, &m, 1);
+}
+
+#[test]
+fn battery_values_display_available_readings() {
+    let mut b = Battery {
+        percent: Some(78),
+        charging: false,
+        minutes: Some(200),
+    };
+    assert_eq!(battery_text(&b), "78% · 3h 20m");
+    b.minutes = None;
+    assert_eq!(battery_text(&b), "78%");
+    b.percent = None;
+    assert_eq!(battery_text(&b), "—");
+    b.minutes = Some(15);
+    assert_eq!(battery_text(&b), "15m");
+    b.minutes = Some(120);
+    assert_eq!(battery_text(&b), "2h");
 }

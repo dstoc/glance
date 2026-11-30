@@ -46,7 +46,11 @@ impl App {
                 } else if panels.is_empty() {
                     self.collectors.hide();
                     self.next_minute = None;
-                    self.metrics = Metrics::default();
+                    // Keep the battery row at its last known height until the next probe.
+                    self.metrics = Metrics {
+                        battery: self.metrics.battery,
+                        ..Metrics::default()
+                    };
                 }
                 self.panels = panels;
                 self.dirty = true;
@@ -74,7 +78,11 @@ impl App {
     fn draw(&mut self) -> Result<(), Box<dyn Error>> {
         self.display.update(
             std::mem::take(&mut self.dirty),
-            |name| self.panels.get(name).map(|ws| render::size(ws)),
+            |name| {
+                self.panels
+                    .get(name)
+                    .map(|ws| render::size(ws, self.metrics.battery.is_some()))
+            },
             |name, scale| {
                 render::pixels(
                     &self.panels[name],

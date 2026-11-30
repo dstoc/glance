@@ -1,17 +1,19 @@
 //! The same ARGB surface backs the Wayland panel and the headless screenshot tests.
-use crate::metrics::{Meter, Metrics};
+use crate::metrics::{Battery, Meter, Metrics};
 use cairo::{Context, FontSlant, FontWeight, Format, ImageSurface, LineCap, LineJoin};
 use std::error::Error;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const WIDTH: u32 = 420;
 const HEIGHT: u32 = 264;
+const BATTERY_ROW_HEIGHT: u32 = 34;
 const EDGE: f64 = 23.0;
 const WHITE: u32 = 0xf3f4f6;
 const DIM: u32 = 0xa6abb5;
 const GREEN: u32 = 0x78dcab;
 const BLUE: u32 = 0x71c9f5;
 const PURPLE: u32 = 0xb899ed;
+const LIME: u32 = 0xd5e48d;
 const RED: u32 = 0xef6265;
 const MUTED_DOT: u32 = 0x69676a;
 type DrawResult<T = ()> = Result<T, cairo::Error>;
@@ -36,9 +38,13 @@ fn workspace_tiles(
     })
 }
 
-pub fn size(workspaces: &[(u32, bool)]) -> (u32, u32) {
+fn base_height(has_battery: bool) -> u32 {
+    HEIGHT + u32::from(has_battery) * BATTERY_ROW_HEIGHT
+}
+
+pub fn size(workspaces: &[(u32, bool)], has_battery: bool) -> (u32, u32) {
     let extra_rows = workspace_tiles(workspaces).last().map_or(0, |t| t.3);
-    (WIDTH, HEIGHT + 36 * extra_rows)
+    (WIDTH, base_height(has_battery) + 36 * extra_rows)
 }
 
 fn color(ctx: &Context, rgb: u32) {
@@ -70,6 +76,7 @@ enum Icon {
     Disk,
     Memory,
     Load,
+    Battery { charging: bool, percent: Option<u8> },
     Ethernet,
     Wifi,
     Tailscale { connected: bool },
@@ -116,6 +123,28 @@ fn icon(ctx: &Context, kind: Icon, x: f64, center_y: f64, tint: u32) -> DrawResu
                     (20.0, 11.5),
                 ],
             )?;
+        }
+        Icon::Battery { charging, percent } => {
+            rounded(ctx, 1.0, 4.5, 19.0, 15.0, 2.5);
+            ctx.stroke()?;
+            line(ctx, &[(21.5, 9.0), (23.0, 9.0), (23.0, 15.0), (21.5, 15.0)])?;
+            if charging {
+                ctx.move_to(12.6, 5.8);
+                for (x, y) in [
+                    (5.9, 13.0),
+                    (10.1, 13.0),
+                    (8.5, 18.2),
+                    (15.4, 10.6),
+                    (11.1, 10.6),
+                ] {
+                    ctx.line_to(x, y);
+                }
+                ctx.close_path();
+                ctx.fill()?;
+            } else if let Some(level) = percent.filter(|v| *v > 0) {
+                rounded(ctx, 3.5, 7.0, 14.0 * f64::from(level) / 100.0, 10.0, 0.9);
+                ctx.fill()?;
+            }
         }
         Icon::Ethernet => {
             line(
@@ -247,16 +276,63 @@ fn meter(
     icon(ctx, mark, EDGE, y, WHITE)?;
     left(53.0, 50.0).draw(ctx, name, y, 16.0, WHITE)?;
     left(112.0, 132.0).draw(ctx, value.map_or("—", |m| &m.text), y, 16.0, WHITE)?;
+    bar(ctx, y, value.map_or(0.0, |m| m.fraction), tint)
+}
+
+fn bar(ctx: &Context, y: f64, fraction: f64, tint: u32) -> DrawResult {
     const WIDTH: f64 = 146.0;
     color(ctx, 0x3d424c);
     rounded(ctx, 251.0, y - 5.5, WIDTH, 11.0, 5.5);
     ctx.fill()?;
-    if let Some(m) = value.filter(|m| m.fraction.is_finite() && m.fraction > 0.0) {
+    if fraction.is_finite() && fraction > 0.0 {
         color(ctx, tint);
-        rounded(ctx, 251.0, y - 5.5, WIDTH * m.fraction.min(1.0), 11.0, 5.5);
+        rounded(ctx, 251.0, y - 5.5, WIDTH * fraction.min(1.0), 11.0, 5.5);
         ctx.fill()?;
     }
     Ok(())
+}
+
+fn battery_text(battery: &Battery) -> String {
+    let percent = battery.percent.map(|p| format!("{p}%"));
+    let estimate = battery
+        .minutes
+        .map(|minutes| match (minutes / 60, minutes % 60) {
+            (0, m) => format!("{m}m"),
+            (h, 0) => format!("{h}h"),
+            (h, m) => format!("{h}h {m}m"),
+        });
+    match (percent, estimate) {
+        (Some(p), Some(t)) => format!("{p} · {t}"),
+        (Some(v), None) | (None, Some(v)) => v,
+        (None, None) => "—".into(),
+    }
+}
+
+fn battery_row(ctx: &Context, y: f64, battery: &Battery) -> DrawResult {
+    let mark = Icon::Battery {
+        charging: battery.charging,
+        percent: battery.percent,
+    };
+    icon(
+        ctx,
+        mark,
+        EDGE,
+        y,
+        if battery.charging { LIME } else { WHITE },
+    )?;
+    left(53.0, 62.0).draw(ctx, "Battery", y, 16.0, WHITE)?;
+    let text = battery_text(battery);
+    let value = left(121.0, 123.0);
+    ctx.set_font_size(16.0);
+    let advance = ctx.text_extents(&text)?.x_advance();
+    let font_size = if advance <= value.width { 16.0 } else { 14.0 };
+    value.draw(ctx, &text, y, font_size, WHITE)?;
+    bar(
+        ctx,
+        y,
+        f64::from(battery.percent.unwrap_or(0)) / 100.0,
+        LIME,
+    )
 }
 
 fn footer(ctx: &Context, m: &Metrics) -> DrawResult {
@@ -323,7 +399,7 @@ fn surface(
     date: &str,
     scale: u32,
 ) -> DrawResult<ImageSurface> {
-    let (w, h) = size(workspaces);
+    let (w, h) = size(workspaces, m.battery.is_some());
     let scaled = |v: u32| {
         v.checked_mul(scale)
             .and_then(|n| i32::try_from(n).ok())
@@ -367,12 +443,16 @@ fn surface(
             if visible { 0x15171b } else { WHITE },
         )?;
     }
-    ctx.translate(0.0, f64::from(h - HEIGHT));
+    ctx.translate(0.0, f64::from(h - base_height(m.battery.is_some())));
     color(&ctx, 0x434851);
     line(&ctx, &[(EDGE, 62.0), (397.0, 62.0)])?;
     meter(&ctx, 92.0, "Disk", m.disk.as_ref(), Icon::Disk, GREEN)?;
     meter(&ctx, 126.0, "Mem", m.memory.as_ref(), Icon::Memory, BLUE)?;
     meter(&ctx, 160.0, "Load", m.load.as_ref(), Icon::Load, PURPLE)?;
+    if let Some(battery) = &m.battery {
+        battery_row(&ctx, 194.0, battery)?;
+        ctx.translate(0.0, f64::from(BATTERY_ROW_HEIGHT));
+    }
     footer(&ctx, m)?;
     Label {
         x: EDGE,

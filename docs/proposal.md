@@ -18,6 +18,8 @@ Glance uses one built-in layout on every active monitor. Place a compact, dark, 
 
 Below the divider, align the Disk, Mem and Load rows in that order. Display disk and memory as used/total GiB. Fill the left side of each meter with the used share in green for disk and blue for memory. The gray remainder on the right shows available capacity. The purple load meter shows one-minute load relative to CPU capacity.
 
+If the device has a system battery, add one row below Load. Label it Battery in both states and fill the pastel yellow-green meter to the current charge level. Draw a lightning bolt inside the battery icon while charging and a level indicator while discharging. Show the percentage followed by the estimated time to full or empty, for example `78% · 3h 20m`. Omit the time when no estimate is available. Devices without a system battery keep the three-row layout.
+
 The footer shows negotiated link speed, the Tailscale mark beside the local hostname, and output volume or mute, separated by vertical rules. Draw the middle row and bottom-center dot of the Tailscale mark in white and the other five dots in gray. When disconnected, draw a red diagonal slash across the mark. If status is unavailable, show a dash beside the hostname. Set the local date beneath the footer at the lower right.
 
 ### Original layout references
