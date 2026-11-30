@@ -1,4 +1,7 @@
 //! Glance follows one ordered CLI stream for all outputs.
+mod focus;
+pub use focus::{FocusGeometry, FocusLookup};
+
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
@@ -19,10 +22,30 @@ struct Workspace {
 struct Output {
     name: String,
     enabled: bool,
+    position: Option<[i32; 2]>,
+    full_rect: Option<Origin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+struct Origin {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+enum Change {
+    #[default]
+    Snapshot,
+    Focus,
+    Other,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Desktop {
+    #[serde(skip)]
+    change: Change,
+    instance: Option<String>,
+    focused_window: Option<String>,
     workspaces: Vec<Workspace>,
     outputs: Vec<Output>,
     active_modifiers: u32,
@@ -32,6 +55,18 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    pub fn is_snapshot(&self) -> bool {
+        self.change == Change::Snapshot
+    }
+
+    pub fn focus_change(&self) -> bool {
+        self.change == Change::Focus
+    }
+
+    pub fn focused_window(&self) -> Option<&str> {
+        self.focused_window.as_deref()
+    }
+
     pub fn visible(&self) -> bool {
         self.active_modifiers & self.mod_mask != 0 && self.allows_overlay()
     }
@@ -64,6 +99,9 @@ impl Desktop {
 #[serde(tag = "event", content = "data", rename_all = "lowercase")]
 enum Event {
     Snapshot(Desktop),
+    Focus {
+        focused_window: Option<String>,
+    },
     Workspace {
         workspaces: Vec<Workspace>,
     },
@@ -84,12 +122,21 @@ enum Event {
 
 // Ok means the consumer has stopped. EOF requires a reconnect and a fresh snapshot.
 fn follow(input: impl BufRead, mut send: impl FnMut(Desktop) -> bool) -> io::Result<()> {
-    let mut state = None;
+    let mut state: Option<Desktop> = None;
     for line in input.lines() {
         let event: Event = serde_json::from_str(&line?).map_err(io::Error::other)?;
+        if let Some(s) = &mut state {
+            s.change = Change::Other;
+        }
         match (&mut state, event) {
             (slot, Event::Snapshot(initial)) => *slot = Some(initial),
             (None, _) => return Err(io::Error::other("expected initial Stile snapshot")),
+            (Some(s), Event::Focus { focused_window }) => {
+                if s.focused_window != focused_window {
+                    s.focused_window = focused_window;
+                    s.change = Change::Focus;
+                }
+            }
             (Some(s), Event::Workspace { workspaces }) => s.workspaces = workspaces,
             (Some(s), Event::Output { outputs }) => s.outputs = outputs,
             (
@@ -117,17 +164,9 @@ fn follow(input: impl BufRead, mut send: impl FnMut(Desktop) -> bool) -> io::Res
 
 type ActiveChild = Arc<Mutex<Option<Child>>>;
 
-fn connect(child: &mut Option<Child>) -> io::Result<ChildStdout> {
+fn stile_command() -> Command {
     let mut command = Command::new("stile");
-    command.args([
-        "subscribe",
-        "workspace",
-        "output",
-        "modifiers",
-        "lock",
-        "passthrough",
-    ]);
-    command.stdin(Stdio::null()).stdout(Stdio::piped());
+    command.stdin(Stdio::null());
     let parent = std::process::id();
     // An idle subscriber can wait forever on its socket after Glance exits. Set the
     // death signal before exec, then close the race if our parent has already exited.
@@ -143,6 +182,22 @@ fn connect(child: &mut Option<Child>) -> io::Result<ChildStdout> {
             Ok(())
         });
     }
+    command
+}
+
+fn connect(child: &mut Option<Child>) -> io::Result<ChildStdout> {
+    let mut command = stile_command();
+    command
+        .args([
+            "subscribe",
+            "workspace",
+            "output",
+            "focus",
+            "modifiers",
+            "lock",
+            "passthrough",
+        ])
+        .stdout(Stdio::piped());
     let running = child.insert(command.spawn()?);
     Ok(running.stdout.take().expect("requested piped stdout"))
 }

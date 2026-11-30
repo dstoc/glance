@@ -4,7 +4,7 @@ const PULSE: Duration = Duration::from_millis(300);
 const TAIL: Duration = Duration::from_millis(40);
 
 /// The window rectangle in logical coordinates relative to its output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
