@@ -74,8 +74,9 @@ def test_panel(glance, runtime):
         baseline = {output: frame(output) for output in outputs}
 
         # Keep Mod held until stdin closes. Starting Glance after the press tests its snapshot.
-        def hold_mod():
-            keyboard = start("wtype", "-M", "logo", "-", "-m", "logo", stdin=subprocess.PIPE)
+        def hold_mod(*prefix):
+            keyboard = start("wtype", *prefix, "-M", "logo", "-", "-m", "logo",
+                             stdin=subprocess.PIPE)
             eventually("held Super", lambda: stile("get", "state")["active_modifiers"] & 64)
             return keyboard
 
@@ -119,6 +120,19 @@ def test_panel(glance, runtime):
         assert stile("get", "windows") == windows, "hiding Glance changed focus or geometry"
         print("Confirmed both bottom-left panels, focus, geometry and Mod release", flush=True)
 
+        # Reverse both transitions before their 200ms duration, then leave Mod held.
+        keyboard = hold_mod("-M", "logo", "-s", "80", "-m", "logo", "-s", "60")
+        for output in outputs:
+            # Solid pixels of the selected workspace tile appear once the fade settles.
+            eventually(f"fully visible after rapid taps on {output}",
+                       lambda: b"\xf0\xf0\xf2" * 10 in frame(output))
+        keyboard.stdin.close()
+        assert keyboard.wait(timeout=5) == 0
+        for output in outputs:
+            eventually(f"clean desktop after final release on {output}",
+                       lambda: frame(output) == baseline[output])
+        assert stile("get", "windows") == windows
+
         # Recreate the non-focused head while Mod remains held. The new wl_output has a new ID.
         peer = next(output for output in outputs if output != stile("get", "focused")["output"])
         keyboard = hold_mod()
@@ -160,7 +174,7 @@ def test_panel(glance, runtime):
             width, height = map(int, dimensions.split())
             # The selected first tile is bright against the dark test desktop. Locate
             # its top in the frame so an optional status row can change the panel height.
-            top = next((y for y in range(height - 33) if rgb[(y * width + 51) * 3] > 128), None)
+            top = next((y for y in range(height - 33) if rgb[(y * width + 51) * 3] == 240), None)
             if top is None:
                 return b"", b""
             return tuple(bytes(rgb[(y * width + x) * 3] > 128
