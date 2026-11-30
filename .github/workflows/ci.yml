@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
-          pacman -Syu --noconfirm --needed git gcc rustup python zstd
+          pacman -Syu --noconfirm --needed git gcc rustup python zstd pkgconf cairo ttf-dejavu
       - uses: actions/checkout@v4
       - name: Install the repository toolchain
         run: |
@@ -23,3 +23,10 @@ jobs:
           rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: scripts/all-checks.sh
+        env:
+          GLANCE_SCREENSHOT_DIR: target/screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glance-render-tests
+          path: target/screenshots/*.png
+          if-no-files-found: error
