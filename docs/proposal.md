@@ -22,6 +22,10 @@ Below the divider, align the Disk, Mem and Load rows in that order. Each row has
 
 ![Approved Glance panel design](glance-panel.png)
 
+On Wi-Fi, show the wireless icon beside the negotiated link speed and the network name on a second line. The icon identifies the connection type. Tailscale status is independent of the network type: use the green connected icon and label when connected, and a red × and red Tailscale label when disconnected.
+
+![Glance with Wi-Fi connected and Tailscale disconnected](glance-panel-wifi.png)
+
 ### Stile subscription
 
 Start one long-lived `stile subscribe workspace output modifiers lock passthrough` child process and read newline-delimited JSON from stdout. The CLI handles socket discovery. The initial `snapshot` supplies everything Glance needs from Stile, including whether Mod is already held. The subscription contract is described in [Stile PR 6](https://github.com/dstoc/stile/pull/6).
@@ -53,6 +57,8 @@ Build the subscription reader and workspace grouping first, then connect them to
 - Disable and re-enable a monitor, then restart Stile. Panels should disappear and return on the correct connectors without stale workspaces or duplicate subscriptions.
 
 - Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should hide both panels immediately.
+
+- Render both network mocks with fixed inputs. Inspect the Wi-Fi screenshot for the speed above the SSID and the red × beside Tailscale. Verify the Ethernet case keeps its single-line link speed and green connected indicator.
 
 ## Success criteria
 
