@@ -5,8 +5,9 @@ use fade::Fade;
 use glance::{
     display::Display,
     metrics::{self, Collectors, Metrics, Update},
+    pulse::{FocusTarget, Pulses},
     render,
-    stile::{self, Desktop},
+    stile::{self, Desktop, FocusGeometry, FocusLookup},
 };
 use std::{
     collections::BTreeMap,
@@ -17,10 +18,15 @@ use std::{
 enum Event {
     Desktop(Desktop),
     Metric(u64, Update),
+    Focus(u64, FocusGeometry),
 }
 
 struct App {
     display: Display,
+    desktop_state: Desktop,
+    focus_lookup: FocusLookup,
+    focus_generation: u64,
+    pulses: Pulses,
     fade: Fade,
     panels: BTreeMap<String, Vec<(u32, bool)>>,
     metrics: Metrics,
@@ -41,6 +47,19 @@ impl App {
                 update.apply(&mut self.metrics);
                 self.dirty = true;
             }
+            Event::Focus(generation, geometry) => {
+                if generation == self.focus_generation
+                    && let Some(rect) = self.desktop_state.focus_rect(&geometry)
+                {
+                    self.pulses.start(
+                        FocusTarget {
+                            output: geometry.output,
+                            rect,
+                        },
+                        Instant::now(),
+                    );
+                }
+            }
             Event::Metric(..) => {}
         }
     }
@@ -49,6 +68,21 @@ impl App {
         let panels = state.panels();
         let permitted = state.allows_overlay() && !panels.is_empty();
         let show = state.visible() && permitted;
+        if !permitted || state.is_snapshot() || !self.display.effects_available() {
+            self.focus_generation += 1;
+            self.focus_lookup.cancel();
+            self.pulses.clear();
+        } else if state.focus_change() {
+            self.focus_generation += 1;
+            self.pulses.retire(now);
+            if let Some(id) = state.focused_window() {
+                self.focus_lookup.request(self.focus_generation, id);
+            } else {
+                self.focus_lookup.cancel();
+            }
+        }
+        self.pulses.retain_outputs(|name| panels.contains_key(name));
+        self.desktop_state = state;
 
         if show != self.fade.visible() {
             if show {
@@ -99,6 +133,7 @@ impl App {
         if !animating && !self.fade.visible() {
             self.panels.clear();
         }
+        self.display.update_effects(&self.pulses, now);
         self.display.update(
             std::mem::take(&mut self.dirty),
             self.fade.opacity(now),
@@ -137,9 +172,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     let collectors = Collectors::new(move |generation, update| {
         let _ = updates.send(Event::Metric(generation, update));
     });
+    let focus_updates = tx.clone();
+    let focus_lookup = FocusLookup::new(move |generation, geometry| {
+        let _ = focus_updates.send(Event::Focus(generation, geometry));
+    });
     let _subscription = stile::subscribe(move |state| tx.send(Event::Desktop(state)).is_ok());
     let mut app = App {
         display,
+        desktop_state: Desktop::default(),
+        focus_lookup,
+        focus_generation: 0,
+        pulses: Pulses::default(),
         fade: Fade::default(),
         collectors,
         panels: BTreeMap::new(),
@@ -161,6 +204,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .next_minute
             .into_iter()
             .chain(app.fade.deadline(now))
+            .chain(app.pulses.deadline(now))
             .min();
         let timeout = next.map(|t| t.saturating_duration_since(Instant::now()));
         events.dispatch(timeout, &mut app)?;

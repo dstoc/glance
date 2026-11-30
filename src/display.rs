@@ -1,3 +1,7 @@
+mod effect;
+
+use self::effect::{Effect, EffectGpu};
+use crate::gpu::Gpu;
 use std::{borrow::Cow, collections::BTreeMap, error::Error, fs::File, io::Write, os::fd::AsFd};
 
 use calloop::LoopHandle;
@@ -20,11 +24,13 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Size = (u32, u32);
 
 pub struct Display {
+    outputs: BTreeMap<u32, Output>,
+    gpu: EffectGpu,
+    connection: Connection,
     queue: QueueHandle<Self>,
     compositor: WlCompositor,
     layers: ZwlrLayerShellV1,
     shm: wl_shm::WlShm,
-    outputs: BTreeMap<u32, Output>,
 }
 
 struct Output {
@@ -33,6 +39,8 @@ struct Output {
     scale: u32,
     closed: bool,
     panel: Option<Panel>,
+    effect: Option<Effect>,
+    effect_closed: bool,
 }
 
 struct Panel {
@@ -122,6 +130,8 @@ impl Display {
         let (globals, queue) = registry_queue_init::<Self>(&conn)?;
         let qh = queue.handle();
         let mut state = Self {
+            connection: conn.clone(),
+            gpu: EffectGpu::Starting,
             compositor: globals.bind(&qh, 3..=4, ())?,
             layers: globals.bind(&qh, 1..=1, ())?,
             shm: globals.bind(&qh, 1..=1, ())?,
@@ -138,6 +148,7 @@ impl Display {
                 queue.dispatch_pending(display(app))
             })
             .map_err(|e| e.error)?;
+        Self::warm_gpu(handle, display)?;
         Ok(state)
     }
 
@@ -152,6 +163,8 @@ impl Display {
                     scale: 1,
                     closed: false,
                     panel: None,
+                    effect: None,
+                    effect_closed: false,
                 },
             );
         }
@@ -259,6 +272,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Display {
             }
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(output) = state.outputs.remove(&name) {
+                    drop(output.effect);
                     drop(output.panel);
                     output.proxy.release();
                 }
@@ -305,6 +319,24 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for Display {
         let Some(output) = state.outputs.get_mut(id) else {
             return;
         };
+        if let Some(effect) = output.effect.as_mut().filter(|effect| &effect.role == role) {
+            match event {
+                layer::Event::Configure {
+                    serial,
+                    width,
+                    height,
+                } => {
+                    role.ack_configure(serial);
+                    effect.size = (width, height);
+                }
+                layer::Event::Closed => {
+                    output.effect = None;
+                    output.effect_closed = true;
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(panel) = output.panel.as_mut().filter(|panel| &panel.role == role) else {
             return;
         };
@@ -332,10 +364,14 @@ impl Dispatch<wl_callback::WlCallback, (u32, WlSurface)> for Display {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let Some(panel) = state.outputs.get_mut(id).and_then(|o| o.panel.as_mut())
-            && &panel.surface == surface
-        {
+        let Some(output) = state.outputs.get_mut(id) else {
+            return;
+        };
+        if let Some(panel) = output.panel.as_mut().filter(|p| &p.surface == surface) {
             panel.frame_pending = false;
+        }
+        if let Some(effect) = output.effect.as_mut().filter(|e| &e.surface == surface) {
+            effect.frame_pending = false;
         }
     }
 }
