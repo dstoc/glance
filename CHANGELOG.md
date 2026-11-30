@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/dstoc/glance/compare/v0.1.2...v0.1.3) (2026-11-30)
+
+
+### Features
+
+* pulse the focused window outline with a Wayland shader ([#9](https://github.com/dstoc/glance/issues/9)) ([c23d374](https://github.com/dstoc/glance/commit/c23d3743ba5a7c743a385adceb30ae5198fd5733))
+
 ## [0.1.2](https://github.com/dstoc/glance/compare/v0.1.1...v0.1.2) (2026-11-30)
 
 
