@@ -1,6 +1,6 @@
 # Glance
 
-Hold Stile’s Mod key to see the workspaces assigned to each monitor and a compact status panel in its bottom-left corner. Release Mod to hide every panel. Windows keep their focus and size, and clicks pass through the panel.
+Hold Stile’s Mod key to see the workspaces assigned to each monitor and a compact status panel in its bottom-left corner. The panel fades in over 200 ms with a quick start and fades out over 200 ms on release. Pressing Mod again during dismissal smoothly reverses the fade. Windows keep their focus and size, and clicks pass through the panel.
 
 Glance shows the local time and date, disk space on `/`, memory, one-minute load, network link speed and output volume. Disk and memory show used/total GiB. For example, `400/512 GiB` means 400 GiB used and 112 GiB free. The colored segment fills 78% of the bar from the left, leaving the free share in gray on the right.
 

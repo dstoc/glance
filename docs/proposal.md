@@ -42,7 +42,7 @@ Show the panels when `(active_modifiers & mod_mask) != 0` and the session is unl
 
 Use a Wayland layer-shell surface for each displayed panel. Anchor it to the bottom and left edges with a small margin, reserve zero screen space, request no keyboard focus, and use an empty input region so clicks reach the window underneath. Stile continues to own focus, workspace policy and modifier tracking.
 
-Show the workspace line immediately on Mod press. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, total and free filesystem blocks for `/`, one-minute load average, and Linux `MemTotal` and `MemAvailable`. For disk, subtract free blocks from total blocks. For memory, subtract available memory from total memory. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
+Begin fading the entire panel in on Mod press and out on release. Use a 200 ms cubic ease-out for the reveal and its reverse for dismissal. A key change during a fade retraces it from the current opacity. Stop collecting status on release and retain the current frame until dismissal ends. Lock, shortcut passthrough and subscription loss clear the panel immediately. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, total and free filesystem blocks for `/`, one-minute load average, and Linux `MemTotal` and `MemAvailable`. For disk, subtract free blocks from total blocks. For memory, subtract available memory from total memory. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
 
 ## Non-goals
 
@@ -60,7 +60,7 @@ Build the subscription reader and workspace grouping first, then connect them to
 
 - Disable and re-enable a monitor, then restart Stile. Panels should disappear and return on the correct connectors without stale workspaces or duplicate subscriptions.
 
-- Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should hide both panels immediately.
+- Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should start both panels’ fade-out immediately.
 
 - Render both network layouts with fixed inputs. In the Wi-Fi fixture, check the speed above the SSID and the red slash across the disconnected Tailscale mark. In the Ethernet fixture, check the single-line speed and the plain white-and-gray connected mark. Verify each capacity meter’s colored fraction matches the fraction in its used/total label.
 
@@ -68,7 +68,7 @@ Build the subscription reader and workspace grouping first, then connect them to
 
 - Each active output shows exactly its allocated workspaces and highlights its visible workspace, including when empty.
 
-- Mod release hides every panel, including while a status request is pending. Focus and window geometry are preserved.
+- Mod release starts the fade-out immediately, including while a status request is pending. Panels disappear within 200 ms. Focus and window geometry are preserved.
 
 - After a Stile restart or output change, the panels match the latest snapshot and events using one live subscription.
 
