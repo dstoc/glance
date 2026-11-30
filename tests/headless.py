@@ -64,7 +64,7 @@ def test_panel(glance, runtime):
             return names if len(names) == 2 else None
 
         outputs = eventually("two adopted outputs", outputs_ready)
-        start("foot", "--config=/dev/null", "sh", "-c",
+        terminal = start("foot", "--config=/dev/null", "sh", "-c",
               "printf '\\033[?25l\\033[48;2;18;52;86m\\033[2J'; exec sleep 3600")
         eventually("focused terminal", lambda: len(stile("get", "windows")) == 1
                    and stile("get", "windows")[0]["focused"])
@@ -151,6 +151,51 @@ def test_panel(glance, runtime):
         eventually("panel hidden after reconnect and release", lambda: frame(peer) == baseline[peer])
         assert panel.poll() is None
         print("Confirmed disable/enable and Stile disconnect/reconnect under held Mod", flush=True)
+
+        # Track the actual workspace glyphs on both outputs, excluding the clock.
+        # Binarize the captured text so changes to the desktop behind the translucent panel
+        # don't register as workspace changes.
+        def tiles(output):
+            _, dimensions, _, rgb = frame(output).split(b"\n", 3)
+            width, height = map(int, dimensions.split())
+            top = height - 12 - 264
+            return tuple(bytes(rgb[(y * width + x) * 3] > 128
+                               for y in range(top + 16, top + 50)
+                               for x in range(left, left + 32))
+                         for left in (35, 73))
+
+        window = stile("get", "windows")[0]
+        stile("workspace", str(window["workspace"]))
+        source = stile("get", "focused")["output"]
+        other = next(output for output in outputs if output != source)
+        keyboard = hold_mod()
+
+        def single_tile(output):
+            first, second = tiles(output)
+            return (first, second) if sum(first) > 500 and not any(second) else None
+
+        initial = {o: eventually(f"one selected tile on {o}", lambda: single_tile(o))
+                   for o in outputs}
+        assert initial[source] != initial[other], "both outputs rendered the same workspace"
+        stile("move-to-workspace", "7")
+
+        def hidden_tile_added():
+            first, second = tiles(source)
+            return first == initial[source][0] and 0 < sum(second) < 500
+
+        eventually("hidden workspace beside the visible one", hidden_tile_added)
+        assert tiles(other) == initial[other], "hidden workspace appeared on the wrong output"
+
+        terminal.terminate()
+        terminal.wait(timeout=5)
+        eventually("closed workspace removed", lambda: tiles(source) == initial[source])
+        assert tiles(other) == initial[other]
+        stile("outputs", "swap-workspaces", source, other)
+        eventually("visible workspaces exchanged", lambda: tiles(source) == initial[other]
+                   and tiles(other) == initial[source])
+        keyboard.stdin.close()
+        assert keyboard.wait(timeout=5) == 0
+        print("Confirmed workspace allocation, pruning and swap in both rendered headers", flush=True)
     finally:
         for child in reversed(children):
             if child.poll() is None:
