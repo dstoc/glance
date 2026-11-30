@@ -10,8 +10,8 @@ fn station(wifi: bool) -> Metrics {
         })
     };
     Metrics {
-        disk: meter("400/512 GiB", 112.0 / 512.0),
-        memory: meter("22/32 GiB", 10.0 / 32.0),
+        disk: meter("400/512 GiB", 400.0 / 512.0),
+        memory: meter("22/32 GiB", 22.0 / 32.0),
         load: meter("0.82", 0.44),
         network: Some(Network {
             wifi,
@@ -55,7 +55,7 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
     ] {
         let fraction = value.as_ref().map_or(0.0, |v| v.fraction);
         // Sample across the meter's centerline, including either side of the fixture fills.
-        for x in [264, 280, 287, 293, 300, 312, 320, 390] {
+        for x in [264, 311, 319, 347, 355, 361, 369, 390] {
             let expected = if f64::from(x - 251) / 146.0 < fraction {
                 tint
             } else {

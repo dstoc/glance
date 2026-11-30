@@ -16,7 +16,7 @@ Run Glance as a separate Rust process for the session. It shares one Stile CLI s
 
 Glance uses one built-in layout on every active monitor. Place a compact, dark, rounded panel in the bottom-left corner. The header shows that monitor’s allocated workspaces in numeric order on the left and the local time on the right. Mark the visible workspace with a light rounded tile, including when it is empty. The five numbers in the mock illustrate one monitor’s allocation.
 
-Below the divider, align the Disk, Mem and Load rows in that order. Display disk and memory as free/total GiB. Fill the left side of each meter with the used share in green for disk and blue for memory. The gray remainder on the right shows available capacity. The purple load meter shows one-minute load relative to CPU capacity.
+Below the divider, align the Disk, Mem and Load rows in that order. Display disk and memory as used/total GiB. Fill the left side of each meter with the used share in green for disk and blue for memory. The gray remainder on the right shows available capacity. The purple load meter shows one-minute load relative to CPU capacity.
 
 The footer shows negotiated link speed, the Tailscale mark beside the local hostname, and output volume or mute, separated by vertical rules. Keep the hostname visible when Tailscale is offline or unavailable. On the nine-dot mark, the middle row and bottom-center dot are white when connected and red when disconnected. The other five dots stay gray. If status is unavailable, draw all nine dots in gray. Set the local date beneath the footer at the lower right.
 
@@ -40,7 +40,7 @@ Show the panels when `(active_modifiers & mod_mask) != 0` and the session is unl
 
 Use a Wayland layer-shell surface for each displayed panel. Anchor it to the bottom and left edges with a small margin, reserve zero screen space, request no keyboard focus, and use an empty input region so clicks reach the window underneath. Stile continues to own focus, workspace policy and modifier tracking.
 
-Show the workspace line immediately on Mod press. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, free space for `/`, one-minute load average and Linux `MemAvailable`. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
+Show the workspace line immediately on Mod press. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, total and free filesystem blocks for `/`, one-minute load average, and Linux `MemTotal` and `MemAvailable`. For disk, subtract free blocks from total blocks. For memory, subtract available memory from total memory. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
 
 ## Non-goals
 
@@ -60,7 +60,7 @@ Build the subscription reader and workspace grouping first, then connect them to
 
 - Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should hide both panels immediately.
 
-- Render both network layouts with fixed inputs. Inspect the Wi-Fi screenshot for speed above the SSID and four red dots beside the hostname. In the Ethernet case, check the single-line speed and four white dots. Verify each capacity meter’s colored fraction matches the used share implied by its free/total label.
+- Render both network layouts with fixed inputs. Inspect the Wi-Fi screenshot for speed above the SSID and four red dots beside the hostname. In the Ethernet case, check the single-line speed and four white dots. Verify each capacity meter’s colored fraction matches the fraction in its used/total label.
 
 ## Success criteria
 

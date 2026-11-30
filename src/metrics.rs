@@ -177,17 +177,17 @@ fn space(available: u64, total: u64, bytes_per_unit: u64) -> Option<Meter> {
     if total == 0 || bytes_per_unit == 0 {
         return None;
     }
-    let available = available.min(total);
+    let used = total.saturating_sub(available);
     let gib = |units: u64| units as f64 * bytes_per_unit as f64 / (1_u64 << 30) as f64;
     Some(Meter {
-        text: format!("{:.0}/{:.0} GiB", gib(available), gib(total)),
-        fraction: (total - available) as f64 / total as f64,
+        text: format!("{:.0}/{:.0} GiB", gib(used), gib(total)),
+        fraction: used as f64 / total as f64,
     })
 }
 
 fn disk() -> Option<Meter> {
     let fs = rustix::fs::statvfs("/").ok()?;
-    space(fs.f_bavail, fs.f_blocks, fs.f_frsize)
+    space(fs.f_bfree, fs.f_blocks, fs.f_frsize)
 }
 
 fn memory(info: &str) -> Option<Meter> {
