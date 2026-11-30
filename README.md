@@ -46,4 +46,6 @@ GLANCE_SCREENSHOT_DIR=target/screenshots scripts/all-checks.sh
 
 CI also runs Glance in a two-output headless River session. To run that check locally, install River, Stile, grim, foot and wtype and set `GLANCE_TEST_RIVER=1` when running `scripts/all-checks.sh`.
 
+Set `GLANCE_TEST_GPU=1` to require the focus-pulse checks. A Vulkan driver such as Mesa Lavapipe supports headless rendering. With `GLANCE_SCREENSHOT_DIR` set, the shader test saves frames every 20 ms. The River test also saves a screenshot of each output during a focus change and uses Python Pillow to encode those captures.
+
 See the [proposal and reference designs](docs/proposal.md), [manifesto](manifesto.md) and [contributor guidelines](AGENTS.md).

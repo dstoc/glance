@@ -35,7 +35,7 @@ jobs:
         run: |
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           sudo apt-get update
-          sudo apt-get install -y libcairo2-dev libwayland-dev pkg-config
+          sudo apt-get install -y libcairo2-dev pkg-config
           rustup toolchain install
           cargo build --release --locked --target "$TARGET" --bin glance
           asset="glance-$TAG-$TARGET.tar.gz"

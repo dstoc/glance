@@ -5,6 +5,7 @@ Requires River 0.5, Stile with workspace/output subscriptions, grim, foot and wt
 Set GLANCE_TEST_GPU=1 to check focus-pulse pixels with a Vulkan adapter (Mesa lavapipe works).
 """
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import signal
@@ -85,25 +86,34 @@ def test_panel(glance, runtime):
         def observe(output):
             deadline = time.monotonic() + 0.65
             while time.monotonic() < deadline:
-                if has_wave(frame(output)):
-                    return True
-            return False
+                image = frame(output)
+                if has_wave(image):
+                    return image
+            return None
 
         # A slow runner may miss a brief animation while taking a screenshot. Retry
         # the pair, always retargeting as soon as the first visible wave is captured.
         for _ in range(3):
-            observed = []
+            observed = {}
             for wid in clients:
                 stile("focus", "--window", wid)
                 focus = stile("get", "focused")
                 assert focus["window"]["id"] == wid
-                observed.append(observe(focus["output"]))
-            if all(observed):
+                output = focus["output"]
+                observed[output] = observe(output)
+            if set(observed) == set(outputs) and all(observed.values()):
                 break
         else:
             raise AssertionError("did not capture the focus pulse on both outputs")
         for output in outputs:
             eventually(f"focus effect removed on {output}", lambda: frame(output) == before[output])
+        if directory := env.get("GLANCE_SCREENSHOT_DIR"):
+            from PIL import Image
+            path = Path(directory)
+            path.mkdir(parents=True, exist_ok=True)
+            for output, ppm in observed.items():
+                with Image.open(BytesIO(ppm)) as image:
+                    image.save(path / f"focus-pulse-river-{output}.png")
         assert not stile("get", "state")["exclusive_layer_focus"]
         print("Confirmed cross-output focus pulses and clean desktops with Mod released", flush=True)
 
