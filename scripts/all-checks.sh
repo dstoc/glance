@@ -15,3 +15,8 @@ PY
 
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+
+if [[ ${GLANCE_TEST_RIVER:-0} == 1 ]]; then
+  cargo build --locked --bin glance
+  python3 tests/headless.py "${CARGO_TARGET_DIR:-target}/debug/glance"
+fi

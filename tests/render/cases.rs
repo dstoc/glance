@@ -1,0 +1,119 @@
+use super::*;
+use crate::metrics::{Network, Volume};
+use std::{fs, path::PathBuf};
+
+fn station(wifi: bool) -> Metrics {
+    let meter = |text: &str, fraction| {
+        Some(Meter {
+            text: text.into(),
+            fraction,
+        })
+    };
+    Metrics {
+        disk: meter("184 GiB free", 0.71),
+        memory: meter("22 GiB free", 0.68),
+        load: meter("0.82", 0.44),
+        network: Some(Network {
+            wifi,
+            speed: Some(if wifi { "1.2 Gbit/s" } else { "1 Gbit/s" }.into()),
+            ssid: wifi.then(|| "Home-5G".into()),
+        }),
+        tailscale: Some(!wifi),
+        volume: Some(Volume {
+            percent: 45,
+            muted: false,
+        }),
+    }
+}
+
+fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) {
+    let mut image = surface(workspaces, m, "10:37", "Mon 30 Nov", scale).unwrap();
+    let (w, h) = size(workspaces);
+    let stride = image.stride() as usize;
+    assert_eq!(image.width() as u32, w * scale);
+    assert_eq!(image.height() as u32, h * scale);
+    let frame = pixels(workspaces, m, "10:37", "Mon 30 Nov", scale).unwrap();
+    assert_eq!(frame.as_slice(), image.data().unwrap().as_ref());
+    let sample = |x: u32, y: u32| {
+        let index = (y * scale) as usize * stride + (x * scale * 4) as usize;
+        u32::from_ne_bytes(frame[index..index + 4].try_into().unwrap())
+    };
+    assert_eq!(sample(0, 0), 0, "transparent outer corner");
+    for (_, selected, x, row, width) in workspace_tiles(workspaces) {
+        assert!(x + width <= 305.0, "workspace overlaps the clock");
+        assert!(
+            33 + row * 36 + 17 < h - HEIGHT + 62,
+            "workspace overlaps the divider"
+        );
+        assert_eq!(sample(x as u32 + 7, 20 + row * 36) == 0xfff0f0f2, selected);
+    }
+    for (value, y, tint) in [
+        (&m.disk, 92, GREEN),
+        (&m.memory, 126, BLUE),
+        (&m.load, 160, PURPLE),
+    ] {
+        let actual = sample(264, y + h - HEIGHT);
+        let expected = if value.is_some() { tint } else { 0x3d424c };
+        assert_eq!(
+            actual,
+            0xff000000 | expected,
+            "{name}: incorrect meter at {y}"
+        );
+    }
+    // Sample the solid strokes of the icon and label separately. A disconnected
+    // provider still names Tailscale and must not look like an unavailable one.
+    if let Some(connected) = m.tailscale {
+        let color = if connected { GREEN } else { RED };
+        for columns in [184..205, 212..295] {
+            let has_tint = columns
+                .into_iter()
+                .any(|x| (194..219).any(|y| sample(x, y + h - HEIGHT) == 0xff000000 | color));
+            assert!(has_tint, "{name}: missing footer tint");
+        }
+    }
+
+    if let Some(dir) = std::env::var_os("GLANCE_SCREENSHOT_DIR") {
+        let dir = PathBuf::from(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut out = fs::File::create(dir.join(format!("{name}-{scale}x.png"))).unwrap();
+        image.write_to_png(&mut out).unwrap();
+    }
+}
+
+#[test]
+fn ethernet_and_wifi_reference_panels_at_both_scales() {
+    let workspaces = [(1, false), (2, true), (3, false), (4, false), (5, false)];
+    for scale in [1, 2] {
+        check_panel(
+            "ethernet-connected-DP-1",
+            &workspaces,
+            &station(false),
+            scale,
+        );
+        check_panel(
+            "wifi-disconnected-eDP-1",
+            &workspaces,
+            &station(true),
+            scale,
+        );
+    }
+}
+
+#[test]
+fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions() {
+    let mut m = station(true);
+    m.network.as_mut().unwrap().ssid = Some("A very long wireless network name".into());
+    m.volume.as_mut().unwrap().muted = true;
+    let workspaces: Vec<_> = [1, 2, 4, 5, 8, 11, 14, 18, 135, u32::MAX]
+        .into_iter()
+        .map(|n| (n, n == u32::MAX))
+        .collect();
+    assert!(size(&workspaces).1 > HEIGHT);
+    check_panel("long-ssid-many-workspaces-DP-1", &workspaces, &m, 1);
+    check_panel(
+        "empty-workspace-missing-status-HDMI-A-1",
+        &[(3, true)],
+        &Metrics::default(),
+        1,
+    );
+}

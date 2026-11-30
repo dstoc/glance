@@ -1,9 +1,39 @@
 # Glance
 
-A compact per-monitor status overlay for Stile, shown while Mod is held. This repository currently contains the Rust binary scaffold and project tooling.
+Hold Stile’s Mod key to see the workspaces assigned to each monitor and a compact status panel in its bottom-left corner. Release Mod to hide every panel. Windows keep their focus and size, and clicks pass through the panel.
 
-- [Proposal and panel mockup](docs/proposal.md)
-- [Manifesto](manifesto.md)
-- [Agent guidelines](AGENTS.md)
+Glance shows the local time and date, free disk space on `/`, available memory, one-minute load, network link speed, Tailscale status and output volume. On Wi-Fi it also shows the network name. Status is sampled each time the panel appears. An unavailable reading appears as a dash.
 
-Run `scripts/all-checks.sh` for the checks used by CI.
+## Run
+
+Use River with [Stile](https://github.com/dstoc/stile) v0.1.1 or later. Glance runs as an ordinary Wayland client and finds Stile through the `stile` executable on your `PATH`.
+
+Build with the pinned Rust toolchain, pkg-config and the Cairo development files. Install DejaVu Sans for the panel font. From the repository root, run:
+
+```sh
+cargo install --locked --path .
+glance
+```
+
+To start Glance automatically, add the command to the existing startup list in Stile’s configuration:
+
+```toml
+[session]
+exec = [["glance"]]
+```
+
+Glance reconnects automatically if Stile restarts. If you hold Mod through a Stile v0.1.1 restart, release and press it again so the new window manager sees the key.
+
+Wi-Fi details use `iw`, Tailscale status uses `tailscale`, and the default sink’s volume uses WirePlumber’s `wpctl`. These optional probes use GNU `timeout`. Ethernet link speed, disk, memory and load use Linux system interfaces directly.
+
+## Verify
+
+Run `scripts/all-checks.sh` for formatting, production size, Clippy and tests. To inspect the actual panel at 1× and 2× without a compositor:
+
+```sh
+GLANCE_SCREENSHOT_DIR=target/screenshots scripts/all-checks.sh
+```
+
+CI also runs Glance in a two-output headless River session. To run that check locally, install River, Stile, grim, foot and wtype and set `GLANCE_TEST_RIVER=1` when running `scripts/all-checks.sh`.
+
+See the [proposal and reference designs](docs/proposal.md), [manifesto](manifesto.md) and [contributor guidelines](AGENTS.md).
