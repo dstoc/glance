@@ -32,4 +32,6 @@ Run `scripts/all-checks.sh` for formatting, production size, Clippy and tests. T
 GLANCE_SCREENSHOT_DIR=target/screenshots scripts/all-checks.sh
 ```
 
+CI also runs Glance in a two-output headless River session. To run that check locally, install River, Stile, grim, foot and wtype and set `GLANCE_TEST_RIVER=1` when running `scripts/all-checks.sh`.
+
 See the [proposal and reference designs](docs/proposal.md), [manifesto](manifesto.md) and [contributor guidelines](AGENTS.md).
