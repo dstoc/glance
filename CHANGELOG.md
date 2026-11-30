@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/dstoc/glance/compare/v0.1.3...v0.1.4) (2026-11-30)
+
+
+### Features
+
+* glow outside the focused window with a stationary halo ([#11](https://github.com/dstoc/glance/issues/11)) ([7e26f24](https://github.com/dstoc/glance/commit/7e26f24b27b215b71b883b0fc63fbcdea99f430b))
+
 ## [0.1.3](https://github.com/dstoc/glance/compare/v0.1.2...v0.1.3) (2026-11-30)
 
 
