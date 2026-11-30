@@ -59,3 +59,46 @@ fn reads_default_sink_level_and_mute() {
     );
     assert!(volume("Volume: NaN").is_none());
 }
+
+#[test]
+fn slow_probe_never_blocks_fast_updates_or_replays_a_stale_reveal() {
+    use std::time::Duration;
+
+    let (started, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let (send, results) = mpsc::channel();
+    // These timeouts turn broken synchronization into a readable test failure.
+    // The gate, not the relative execution speed, controls the event sequence.
+    let deadline = Duration::from_secs(5);
+    let probes: [Box<dyn Fn() -> Update + Send>; 2] = [
+        Box::new(move || {
+            started.send(()).unwrap();
+            gate.recv_timeout(deadline).unwrap();
+            Update::Tailscale(Some(true))
+        }),
+        Box::new(|| Update::Volume(None)),
+    ];
+    let collectors = Collectors::with_probes(probes, move |generation, update| {
+        send.send((generation, update)).unwrap();
+    });
+
+    collectors.refresh(1);
+    waiting.recv_timeout(deadline).unwrap();
+    assert!(matches!(
+        results.recv_timeout(deadline),
+        Ok((1, Update::Volume(None)))
+    ));
+    collectors.hide();
+    collectors.refresh(2);
+    assert!(matches!(
+        results.recv_timeout(deadline),
+        Ok((2, Update::Volume(None)))
+    ));
+    release.send(()).unwrap();
+    waiting.recv_timeout(deadline).unwrap();
+    release.send(()).unwrap();
+    assert!(matches!(
+        results.recv_timeout(deadline),
+        Ok((2, Update::Tailscale(Some(true))))
+    ));
+}

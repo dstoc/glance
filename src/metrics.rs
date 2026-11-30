@@ -66,8 +66,6 @@ pub struct Collectors {
 
 impl Collectors {
     pub fn new(notify: impl Fn(u64, Update) + Send + Sync + 'static) -> Self {
-        let generation = Arc::new(Mutex::new(None));
-        let notify = Arc::new(notify);
         let probes: [fn() -> Update; 6] = [
             || Update::Disk(disk()),
             || {
@@ -87,6 +85,15 @@ impl Collectors {
                 )
             },
         ];
+        Self::with_probes(probes, notify)
+    }
+
+    fn with_probes(
+        probes: impl IntoIterator<Item = impl Fn() -> Update + Send + 'static>,
+        notify: impl Fn(u64, Update) + Send + Sync + 'static,
+    ) -> Self {
+        let generation = Arc::new(Mutex::new(None));
+        let notify = Arc::new(notify);
         let mut workers = Vec::new();
         for probe in probes {
             let (sender, receiver) = mpsc::sync_channel(1);
