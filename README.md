@@ -4,6 +4,8 @@ Hold Stile’s Mod key to see the workspaces assigned to each monitor and a comp
 
 Glance shows the local time and date, disk space on `/`, memory, one-minute load, network link speed and output volume. Disk and memory show used/total GiB. For example, `400/512 GiB` means 400 GiB used and 112 GiB free. The colored segment fills 78% of the bar from the left, leaving the free share in gray on the right.
 
+On devices with a system battery, the Battery row below Load shows the current charge. A lightning bolt marks charging. The time beside the percentage estimates time to full while charging or time to empty while discharging. When no estimate is available, the row shows just the percentage.
+
 The white-and-gray Tailscale mark sits beside the machine’s hostname. A red diagonal slash across the mark indicates a disconnected client. If status is unavailable, a dash appears beside the hostname. On Wi-Fi, the network name appears below the link speed. Glance samples status each time the panel appears.
 
 ## Run

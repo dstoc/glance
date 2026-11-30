@@ -158,9 +158,13 @@ def test_panel(glance, runtime):
         def tiles(output):
             _, dimensions, _, rgb = frame(output).split(b"\n", 3)
             width, height = map(int, dimensions.split())
-            top = height - 12 - 264
+            # The selected first tile is bright against the dark test desktop. Locate
+            # its top in the frame so an optional status row can change the panel height.
+            top = next((y for y in range(height - 33) if rgb[(y * width + 51) * 3] > 128), None)
+            if top is None:
+                return b"", b""
             return tuple(bytes(rgb[(y * width + x) * 3] > 128
-                               for y in range(top + 16, top + 50)
+                               for y in range(top, top + 34)
                                for x in range(left, left + 32))
                          for left in (35, 73))
 
