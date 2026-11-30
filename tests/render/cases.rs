@@ -19,6 +19,7 @@ fn station(wifi: bool) -> Metrics {
             ssid: wifi.then(|| "Home-5G".into()),
         }),
         tailscale: Some(!wifi),
+        hostname: Some(if wifi { "sl4" } else { "ld" }.into()),
         volume: Some(Volume {
             percent: 45,
             muted: false,
@@ -67,15 +68,23 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
             );
         }
     }
-    // Sample the solid strokes of the icon and label separately. A disconnected
-    // provider still names Tailscale and must not look like an unavailable one.
-    if let Some(connected) = m.tailscale {
-        let color = if connected { GREEN } else { RED };
-        for columns in [184..205, 212..295] {
-            let has_tint = columns
-                .into_iter()
-                .any(|x| (194..219).any(|y| sample(x, y + h - HEIGHT) == 0xff000000 | color));
-            assert!(has_tint, "{name}: missing footer tint");
+    let active = match m.tailscale {
+        Some(true) => WHITE,
+        Some(false) => RED,
+        None => MUTED_DOT,
+    };
+    let dots = [
+        [MUTED_DOT, MUTED_DOT, MUTED_DOT],
+        [active, active, active],
+        [MUTED_DOT, active, MUTED_DOT],
+    ];
+    for (y, row) in [201, 207, 214].into_iter().zip(dots) {
+        for (x, tint) in [187, 193, 200].into_iter().zip(row) {
+            assert_eq!(
+                sample(x, y + h - HEIGHT),
+                0xff000000 | tint,
+                "{name}: dot at {x},{y}"
+            );
         }
     }
 
@@ -111,6 +120,7 @@ fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions
     let mut m = station(true);
     m.network.as_mut().unwrap().ssid = Some("A very long wireless network name".into());
     m.volume.as_mut().unwrap().muted = true;
+    m.hostname = Some("upstairs-workstation".into());
     let workspaces: Vec<_> = [1, 2, 4, 5, 8, 11, 14, 18, 135, u32::MAX]
         .into_iter()
         .map(|n| (n, n == u32::MAX))
@@ -123,4 +133,28 @@ fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions
         &Metrics::default(),
         1,
     );
+}
+
+#[test]
+fn hostname_label_is_independent_of_tailscale_state() {
+    let mut metrics = Metrics::default();
+    let label = |m: &Metrics| {
+        let frame = pixels(&[], m, "10:37", "Mon 30 Nov", 1).unwrap();
+        let mut text = Vec::new();
+        for y in 193..220 {
+            let row = y * WIDTH as usize;
+            text.extend_from_slice(&frame[(row + 212) * 4..(row + 299) * 4]);
+        }
+        text
+    };
+    let unavailable = label(&metrics);
+    metrics.hostname = Some("desk".into());
+    let desk = label(&metrics);
+    assert_ne!(desk, unavailable);
+    for state in [true, false] {
+        metrics.tailscale = Some(state);
+        assert_eq!(desk, label(&metrics));
+    }
+    metrics.hostname = Some("laptop".into());
+    assert_ne!(desk, label(&metrics));
 }

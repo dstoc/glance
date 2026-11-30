@@ -13,6 +13,7 @@ const GREEN: u32 = 0x78dcab;
 const BLUE: u32 = 0x71c9f5;
 const PURPLE: u32 = 0xb899ed;
 const RED: u32 = 0xef6265;
+const MUTED_DOT: u32 = 0x69676a;
 type DrawResult<T = ()> = Result<T, cairo::Error>;
 
 /// Keep all allocated workspaces, including a visible empty one, without covering the clock.
@@ -72,7 +73,6 @@ enum Icon {
     Ethernet,
     Wifi,
     Tailscale,
-    Disconnected,
     Speaker(bool),
 }
 
@@ -145,17 +145,16 @@ fn icon(ctx: &Context, kind: Icon, x: f64, center_y: f64, tint: u32) -> DrawResu
             ctx.fill()?;
         }
         Icon::Tailscale => {
-            line(ctx, &[(12.0, 7.0), (12.0, 11.0), (4.5, 11.0), (4.5, 16.0)])?;
-            line(ctx, &[(12.0, 11.0), (19.5, 11.0), (19.5, 16.0)])?;
-            for (cx, cy) in [(12.0, 4.5), (4.5, 18.5), (19.5, 18.5)] {
-                ctx.arc(cx, cy, 2.5, 0.0, TAU);
-                ctx.stroke()?;
+            for row in 0..3 {
+                for col in 0..3 {
+                    let active = row == 1 || (row == 2 && col == 1);
+                    color(ctx, if active { tint } else { MUTED_DOT });
+                    let cx = 3.5 + f64::from(col) * 8.5;
+                    let cy = 3.5 + f64::from(row) * 8.5;
+                    ctx.arc(cx, cy, 2.85, 0.0, TAU);
+                    ctx.fill()?;
+                }
             }
-        }
-        Icon::Disconnected => {
-            ctx.set_line_width(2.7);
-            line(ctx, &[(6.0, 6.0), (18.0, 18.0)])?;
-            line(ctx, &[(18.0, 6.0), (6.0, 18.0)])?;
         }
         Icon::Speaker(muted) => {
             line(
@@ -278,22 +277,18 @@ fn footer(ctx: &Context, m: &Metrics) -> DrawResult {
     for x in [165.0, 300.0] {
         line(ctx, &[(x, 193.0), (x, 220.0)])?;
     }
-    let (mark, tint) = match m.tailscale {
-        Some(true) => (Icon::Tailscale, GREEN),
-        Some(false) => (Icon::Disconnected, RED),
-        None => (Icon::Tailscale, DIM),
+    let tint = match m.tailscale {
+        Some(true) => WHITE,
+        Some(false) => RED,
+        None => MUTED_DOT,
     };
-    icon(ctx, mark, 184.0, 207.0, tint)?;
-    left(212.0, 87.0).draw(
+    icon(ctx, Icon::Tailscale, 184.0, 207.0, tint)?;
+    left(212.0, 81.0).draw(
         ctx,
-        if m.tailscale.is_some() {
-            "Tailscale"
-        } else {
-            "—"
-        },
+        m.hostname.as_deref().unwrap_or("—"),
         207.0,
         16.0,
-        tint,
+        WHITE,
     )?;
     icon(
         ctx,
