@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/dstoc/glance/compare/v0.1.1...v0.1.2) (2026-11-30)
+
+
+### Features
+
+* fade the status panel in and out over 200 ms ([#7](https://github.com/dstoc/glance/issues/7)) ([176558c](https://github.com/dstoc/glance/commit/176558c8dd5e902190af1b40725563ec251311cf))
+
 ## [0.1.1](https://github.com/dstoc/glance/compare/v0.1.0...v0.1.1) (2026-11-30)
 
 
