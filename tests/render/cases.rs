@@ -13,6 +13,7 @@ fn station(wifi: bool) -> Metrics {
         disk: meter("400/512 GiB", 400.0 / 512.0),
         memory: meter("22/32 GiB", 22.0 / 32.0),
         load: meter("0.82", 0.44),
+        battery: None,
         network: Some(Network {
             wifi,
             speed: Some(if wifi { "1.2 Gbit/s" } else { "1 Gbit/s" }.into()),

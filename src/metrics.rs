@@ -1,3 +1,6 @@
+mod battery;
+pub use battery::Battery;
+
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -29,6 +32,7 @@ pub struct Metrics {
     pub disk: Option<Meter>,
     pub memory: Option<Meter>,
     pub load: Option<Meter>,
+    pub battery: Option<Battery>,
     pub network: Option<Network>,
     pub tailscale: Option<bool>,
     pub hostname: Option<String>,
@@ -40,6 +44,7 @@ pub enum Update {
     Disk(Option<Meter>),
     Memory(Option<Meter>),
     Load(Option<Meter>),
+    Battery(Option<Battery>),
     Network(Option<Network>),
     Tailscale(Option<bool>),
     Hostname(Option<String>),
@@ -52,6 +57,7 @@ impl Update {
             Self::Disk(value) => metrics.disk = value,
             Self::Memory(value) => metrics.memory = value,
             Self::Load(value) => metrics.load = value,
+            Self::Battery(value) => metrics.battery = value,
             Self::Network(value) => metrics.network = value,
             Self::Tailscale(value) => metrics.tailscale = value,
             Self::Hostname(value) => metrics.hostname = value,
@@ -69,7 +75,7 @@ pub struct Collectors {
 
 impl Collectors {
     pub fn new(notify: impl Fn(u64, Update) + Send + Sync + 'static) -> Self {
-        let probes: [fn() -> Update; 7] = [
+        let probes: [fn() -> Update; 8] = [
             || Update::Disk(disk()),
             || {
                 Update::Memory(
@@ -79,6 +85,7 @@ impl Collectors {
                 )
             },
             || Update::Load(load()),
+            || Update::Battery(battery::read()),
             || Update::Network(network()),
             || Update::Tailscale(tailscale()),
             || {
