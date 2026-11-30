@@ -96,7 +96,7 @@ fn alpha_at(pixels: &[u8], x: u32, y: u32) -> u8 {
 }
 
 #[test]
-fn focus_wave_lights_the_window_then_expands_outward() {
+fn focus_halo_fades_in_place_outside_the_focused_window() {
     let gpu = match Gpu::new() {
         Ok(gpu) => gpu,
         Err(e) if std::env::var("GLANCE_TEST_GPU").as_deref() != Ok("1") => {
@@ -110,8 +110,7 @@ fn focus_wave_lights_the_window_then_expands_outward() {
         fs::create_dir_all(path).unwrap();
     }
 
-    // At 40 ms the brightest contour is on the window. At 180 ms a
-    // detectable blue wave must have traveled into the area to its left.
+    let mut peak_alpha = 0;
     for millis in (0..=300).step_by(20) {
         if screenshot_dir.is_none() && !matches!(millis, 40 | 180 | 300) {
             continue;
@@ -121,19 +120,22 @@ fn focus_wave_lights_the_window_then_expands_outward() {
             age: millis as f32 / 300.0,
             gain: 1.0,
         };
-        let pixels = capture(&gpu, [None, (millis < 300).then_some(sample)]);
-        assert_eq!(
-            alpha_at(&pixels, 290, 150),
-            0,
-            "keep the window interior clear"
-        );
-        if millis == 40 {
-            let border = (108..120).map(|x| alpha_at(&pixels, x, 150)).max().unwrap();
-            assert!(border > 60, "the left edge should glow at onset");
-            assert!(alpha_at(&pixels, 45, 150) < 4);
-        } else if millis == 180 {
-            let outer = (1..99).map(|x| alpha_at(&pixels, x, 150)).max().unwrap();
-            assert!(outer > 8, "the wave should travel away from the edge");
+        let pixels = capture(&gpu, [None, Some(sample)]);
+        for x in 114..464 {
+            assert_eq!(alpha_at(&pixels, x, 150), 0, "clear inside at x={x}");
+        }
+        if matches!(millis, 40 | 180) {
+            let peak = (0..114).max_by_key(|&x| alpha_at(&pixels, x, 150)).unwrap();
+            assert!((111..114).contains(&peak), "the rim stays at the border");
+            let alpha = alpha_at(&pixels, peak, 150);
+            if millis == 40 {
+                peak_alpha = alpha;
+                assert!(alpha > 220);
+                // A 12× halo has half its diffuse intensity about 95 logical pixels out.
+                assert!((58..=66).contains(&alpha_at(&pixels, 18, 150)));
+            } else {
+                assert!(alpha > 0 && alpha < peak_alpha, "the rim fades in place");
+            }
         } else if millis == 300 {
             assert!(pixels.iter().all(|&v| v == 0), "clear at the end");
         }
@@ -153,16 +155,21 @@ fn focus_wave_lights_the_window_then_expands_outward() {
     };
     let active = Sample {
         rect: Rect {
-            x: 16,
-            y: 60,
-            width: 72,
+            x: 80,
+            y: 90,
+            width: 100,
             height: 120,
         },
         age: 0.13,
         gain: 1.0,
     };
     let interrupted = capture(&gpu, [Some(tail), Some(active)]);
-    let retiring = alpha_at(&interrupted, 114, 150);
-    let newly_focused = alpha_at(&interrupted, 16, 150);
+    let retiring = alpha_at(&interrupted, 465, 150);
+    let newly_focused = alpha_at(&interrupted, 78, 150);
     assert!(retiring > 80 && newly_focused > retiring + 60);
+    assert_eq!(
+        alpha_at(&interrupted, 112, 150),
+        0,
+        "mask the old rim inside the new window"
+    );
 }

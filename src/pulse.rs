@@ -65,7 +65,7 @@ impl Pulses {
         });
     }
 
-    /// Stop outward travel as soon as focus changes, even while the next geometry is pending.
+    /// Fade from the current brightness while the next focus geometry is pending.
     pub fn retire(&mut self, now: Instant) {
         self.tail = self
             .active

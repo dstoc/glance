@@ -10,7 +10,7 @@ The white-and-gray Tailscale mark sits beside the machine’s hostname. A red di
 
 ## Window focus
 
-When focus moves to a different window, a blue pulse follows its outline and expands across that monitor over 300 ms. It works with Mod released. If focus moves again, the old outline stops expanding and fades over 40 ms while the new window gets its own pulse. The overlay passes pointer input through to the desktop.
+When focus moves to a different window, a wide blue halo brightens just outside its border and fades in place over 300 ms. The window contents stay clear. This also works when focus follows the pointer, with Mod released. If focus changes again, the previous halo fades over 40 ms as the new one appears. The overlay passes pointer input through to the desktop.
 
 The effect uses a transparent Vulkan surface. Install the Vulkan driver for your GPU to see it. The status panel runs independently of GPU effect support.
 
