@@ -167,10 +167,11 @@ fn space(available: u64, total: u64, bytes_per_unit: u64) -> Option<Meter> {
     if total == 0 || bytes_per_unit == 0 {
         return None;
     }
-    let gib = available as f64 * bytes_per_unit as f64 / (1_u64 << 30) as f64;
+    let available = available.min(total);
+    let gib = |units: u64| units as f64 * bytes_per_unit as f64 / (1_u64 << 30) as f64;
     Some(Meter {
-        text: format!("{gib:.0} GiB free"),
-        fraction: (available as f64 / total as f64).clamp(0.0, 1.0),
+        text: format!("{:.0}/{:.0} GiB", gib(available), gib(total)),
+        fraction: (total - available) as f64 / total as f64,
     })
 }
 

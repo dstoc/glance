@@ -10,8 +10,8 @@ fn station(wifi: bool) -> Metrics {
         })
     };
     Metrics {
-        disk: meter("184 GiB free", 0.71),
-        memory: meter("22 GiB free", 0.68),
+        disk: meter("400/512 GiB", 112.0 / 512.0),
+        memory: meter("22/32 GiB", 10.0 / 32.0),
         load: meter("0.82", 0.44),
         network: Some(Network {
             wifi,
@@ -52,13 +52,20 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
         (&m.memory, 126, BLUE),
         (&m.load, 160, PURPLE),
     ] {
-        let actual = sample(264, y + h - HEIGHT);
-        let expected = if value.is_some() { tint } else { 0x3d424c };
-        assert_eq!(
-            actual,
-            0xff000000 | expected,
-            "{name}: incorrect meter at {y}"
-        );
+        let fraction = value.as_ref().map_or(0.0, |v| v.fraction);
+        // Sample across the meter's centerline, including either side of the fixture fills.
+        for x in [264, 280, 287, 293, 300, 312, 320, 390] {
+            let expected = if f64::from(x - 251) / 146.0 < fraction {
+                tint
+            } else {
+                0x3d424c
+            };
+            assert_eq!(
+                sample(x, y + h - HEIGHT),
+                0xff000000 | expected,
+                "{name}: meter at {x},{y}"
+            );
+        }
     }
     // Sample the solid strokes of the icon and label separately. A disconnected
     // provider still names Tailscale and must not look like an unavailable one.

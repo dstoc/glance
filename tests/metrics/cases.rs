@@ -1,14 +1,22 @@
 use super::*;
 
 #[test]
-fn space_meters_use_available_capacity() {
+fn capacity_labels_show_available_and_total_but_meters_fill_used_space() {
+    let blocks_per_gib = (1 << 30) / 4096;
+    let disk = space(400 * blocks_per_gib, 512 * blocks_per_gib, 4096).unwrap();
+    assert_eq!(disk.text, "400/512 GiB");
+    assert_eq!(disk.fraction, 112.0 / 512.0);
+    assert_eq!(space(0, 1, 4096).unwrap().fraction, 1.0);
+    assert_eq!(space(1, 1, 4096).unwrap().fraction, 0.0);
+    assert!(space(0, 0, 4096).is_none());
+
     let mib_in_kib = 1024;
     let total = 32 * 1024 * mib_in_kib;
     let available = 22 * 1024 * mib_in_kib;
     let report = format!("MemFree: 10 kB\nMemAvailable: {available} kB\nMemTotal: {total} kB");
     let mem = memory(&report).unwrap();
-    assert_eq!(mem.text, "22 GiB free");
-    assert_eq!(mem.fraction, 22.0 / 32.0);
+    assert_eq!(mem.text, "22/32 GiB");
+    assert_eq!(mem.fraction, 10.0 / 32.0);
     assert!(memory("MemFree: 10 kB").is_none());
 }
 
