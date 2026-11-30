@@ -15,29 +15,23 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return vec4(triangle[index], 0., 1.);
 }
 
-fn border_distance(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>, radius: f32) -> f32 {
-    let half = (hi - lo) * 0.5;
-    let r = min(radius, min(half.x, half.y));
-    let q = abs(p - (lo + half)) - half + vec2(r);
+fn border_distance(p: vec2<f32>, rect: vec4<f32>) -> f32 {
+    let half = rect.zw * 0.5;
+    let r = min(5., min(half.x, half.y));
+    let q = abs(p - (rect.xy + half)) - half + vec2(r);
     return length(max(q, vec2(0.))) + min(max(q.x, q.y), 0.) - r;
 }
 
-fn pulse(p: vec2<f32>, wave: Wave) -> vec4<f32> {
-    if wave.motion.y <= 0. { return vec4(0.); }
+fn pulse(d: f32, wave: Wave) -> vec4<f32> {
+    if d <= 0. || wave.motion.y <= 0. { return vec4(0.); }
     let t = wave.motion.x;
     let rise = smoothstep(0., 0.1333, t);
-    let travel = clamp((t - 0.1333) / 0.8667, 0., 1.);
-    let offset = 1. - pow(1. - travel, 1.35);
-    let start = wave.rect.xy;
-    let end = start + wave.rect.zw;
-    let lo = mix(start, min(start, vec2(-8.)), offset);
-    let hi = mix(end, max(end, frame.viewport.xy + vec2(8.)), offset);
-    let d = border_distance(p, lo, hi, mix(5., 26., offset));
-    let source_d = border_distance(p, start, end, 5.);
     let core = exp2(-d*d / 2.);
-    let halo = exp2(-d*d / 63.);
-    let anchor = exp2(-source_d*source_d / 12.) * (1. - smoothstep(0.14, 0.65, t));
-    let alpha = clamp(core*0.88 + halo*0.49 + anchor*0.32, 0., 1.)
+    let halo_width = 12.;
+    let halo = exp2(-d*d / (63. * halo_width * halo_width));
+    let anchor = exp2(-d*d / 12.) * (1. - smoothstep(0.14, 0.65, t));
+    let exterior = smoothstep(0., 1. / frame.viewport.z, d);
+    let alpha = clamp((core*0.88 + halo*0.49 + anchor*0.32) * exterior, 0., 1.)
               * rise * (1. - smoothstep(0.35, 1., t)) * wave.motion.y;
     let blue = mix(vec3(0.08, 0.34, 1.), vec3(0.49, 0.82, 1.), core);
     return vec4(blue * alpha, alpha);
@@ -46,8 +40,13 @@ fn pulse(p: vec2<f32>, wave: Wave) -> vec4<f32> {
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = position.xy / frame.viewport.z;
-    let tail = pulse(p, frame.waves[0]);
-    let current = pulse(p, frame.waves[1]);
+    let focus = frame.waves[1];
+    let d = border_distance(p, focus.rect);
+    // An interrupted halo can overlap the newly focused window.
+    if focus.motion.y > 0. && d <= 0. { return vec4(0.); }
+    let old = frame.waves[0];
+    let tail = pulse(border_distance(p, old.rect), old);
+    let current = pulse(d, focus);
     let color = current + tail * (1. - current.a);
     if frame.viewport.w > 0. && color.a > 0. { return vec4(color.rgb / color.a, color.a); }
     return color;

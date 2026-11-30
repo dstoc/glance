@@ -40,7 +40,7 @@ Show the panels when `(active_modifiers & mod_mask) != 0` and the session is unl
 
 ### Focus pulse
 
-A focus change starts a 300 ms shader animation on a separate, click-through surface covering the focused output. A blue outline brightens at the focused window’s border and expands toward the output edges while preserving the window’s rectangular profile. The initial snapshot and repeated notifications for the same window are silent. Glance looks up the focused window’s rectangle asynchronously and matches the reply to the latest focus change and Stile instance.
+A focus change starts a 300 ms shader animation on a separate, click-through surface covering the focused output. A stationary blue halo brightens and fades along the outside of the focused window’s rounded border. The halo uses the preview’s 12× width and 0% travel. The focused window’s interior stays clear even when the previous window’s halo overlaps it. The initial snapshot and repeated notifications for the same window are silent. Glance looks up the focused window’s rectangle asynchronously and matches the reply to the latest focus change and Stile instance.
 
 On interruption, freeze the old wave and fade it out over 40 ms. Start the next wave as soon as its geometry arrives. Keep one active wave and one fading tail across all outputs. Lock, shortcut passthrough and loss of the Stile connection cancel pending effects. Mod controls the status panel independently.
 
