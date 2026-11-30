@@ -16,13 +16,15 @@ Run Glance as a separate Rust process for the session. It shares one Stile CLI s
 
 Glance uses one built-in layout on every active monitor. Place a compact, dark, rounded panel in the bottom-left corner. The header shows that monitor’s allocated workspaces in numeric order on the left and the local time on the right. Mark the visible workspace with a light rounded tile, including when it is empty. The five numbers in the mock illustrate one monitor’s allocation.
 
-Below the divider, align the Disk, Mem and Load rows in that order. Each row has an icon, label, value and horizontal meter. Use green for disk, blue for memory and purple for load. The footer shows negotiated network link speed, Tailscale status and output volume or mute, separated by vertical rules. Set the local date beneath them at the lower right.
+Below the divider, align the Disk, Mem and Load rows in that order. Display disk and memory as used/total GiB. Fill the left side of each meter with the used share in green for disk and blue for memory. The gray remainder on the right shows available capacity. The purple load meter shows one-minute load relative to CPU capacity.
 
-### Visual reference
+The footer shows negotiated link speed, the Tailscale mark beside the local hostname, and output volume or mute, separated by vertical rules. Draw the middle row and bottom-center dot of the Tailscale mark in white and the other five dots in gray. When disconnected, draw a red diagonal slash across the mark. If status is unavailable, show a dash beside the hostname. Set the local date beneath the footer at the lower right.
+
+### Original layout references
 
 ![Approved Glance panel design](glance-panel.png)
 
-On Wi-Fi, show the wireless icon beside the negotiated link speed and the network name on a second line. The icon identifies the connection type. Tailscale status is independent of the network type: use the green connected icon and label when connected, and a red × and red Tailscale label when disconnected.
+On Wi-Fi, show the wireless icon beside the negotiated link speed and the network name on a second line. These early mockups show the panel layout. The capacity labels, meters and Tailscale treatment follow the updated design above.
 
 ![Glance with Wi-Fi connected and Tailscale disconnected](glance-panel-wifi.png)
 
@@ -38,7 +40,7 @@ Show the panels when `(active_modifiers & mod_mask) != 0` and the session is unl
 
 Use a Wayland layer-shell surface for each displayed panel. Anchor it to the bottom and left edges with a small margin, reserve zero screen space, request no keyboard focus, and use an empty input region so clicks reach the window underneath. Stile continues to own focus, workspace policy and modifier tracking.
 
-Show the workspace line immediately on Mod press. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, free space for `/`, one-minute load average and Linux `MemAvailable`. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
+Show the workspace line immediately on Mod press. Refresh system values asynchronously on reveal and update the clock while visible. Read link speed for the interface carrying the default route, total and free filesystem blocks for `/`, one-minute load average, and Linux `MemTotal` and `MemAvailable`. For disk, subtract free blocks from total blocks. For memory, subtract available memory from total memory. Query Tailscale and the default audio sink independently. Show an unavailable value as a dash. A slow or missing status provider must never delay showing or hiding the panel. Stop status timers while hidden.
 
 ## Non-goals
 
@@ -58,7 +60,7 @@ Build the subscription reader and workspace grouping first, then connect them to
 
 - Delay the Tailscale query and mute the audio sink. The workspace line should appear immediately, mute should be visible, and releasing Mod should hide both panels immediately.
 
-- Render both network mocks with fixed inputs. Inspect the Wi-Fi screenshot for the speed above the SSID and the red × beside Tailscale. Verify the Ethernet case keeps its single-line link speed and green connected indicator.
+- Render both network layouts with fixed inputs. In the Wi-Fi fixture, check the speed above the SSID and the red slash across the disconnected Tailscale mark. In the Ethernet fixture, check the single-line speed and the plain white-and-gray connected mark. Verify each capacity meter’s colored fraction matches the fraction in its used/total label.
 
 ## Success criteria
 

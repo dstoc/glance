@@ -2,7 +2,9 @@
 
 Hold Stile’s Mod key to see the workspaces assigned to each monitor and a compact status panel in its bottom-left corner. Release Mod to hide every panel. Windows keep their focus and size, and clicks pass through the panel.
 
-Glance shows the local time and date, free disk space on `/`, available memory, one-minute load, network link speed, Tailscale status and output volume. On Wi-Fi it also shows the network name. Status is sampled each time the panel appears. An unavailable reading appears as a dash.
+Glance shows the local time and date, disk space on `/`, memory, one-minute load, network link speed and output volume. Disk and memory show used/total GiB. For example, `400/512 GiB` means 400 GiB used and 112 GiB free. The colored segment fills 78% of the bar from the left, leaving the free share in gray on the right.
+
+The white-and-gray Tailscale mark sits beside the machine’s hostname. A red diagonal slash across the mark indicates a disconnected client. If status is unavailable, a dash appears beside the hostname. On Wi-Fi, the network name appears below the link speed. Glance samples status each time the panel appears.
 
 ## Run
 

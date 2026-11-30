@@ -31,6 +31,7 @@ pub struct Metrics {
     pub load: Option<Meter>,
     pub network: Option<Network>,
     pub tailscale: Option<bool>,
+    pub hostname: Option<String>,
     pub volume: Option<Volume>,
 }
 
@@ -41,6 +42,7 @@ pub enum Update {
     Load(Option<Meter>),
     Network(Option<Network>),
     Tailscale(Option<bool>),
+    Hostname(Option<String>),
     Volume(Option<Volume>),
 }
 
@@ -52,6 +54,7 @@ impl Update {
             Self::Load(value) => metrics.load = value,
             Self::Network(value) => metrics.network = value,
             Self::Tailscale(value) => metrics.tailscale = value,
+            Self::Hostname(value) => metrics.hostname = value,
             Self::Volume(value) => metrics.volume = value,
         }
     }
@@ -66,7 +69,7 @@ pub struct Collectors {
 
 impl Collectors {
     pub fn new(notify: impl Fn(u64, Update) + Send + Sync + 'static) -> Self {
-        let probes: [fn() -> Update; 6] = [
+        let probes: [fn() -> Update; 7] = [
             || Update::Disk(disk()),
             || {
                 Update::Memory(
@@ -78,6 +81,13 @@ impl Collectors {
             || Update::Load(load()),
             || Update::Network(network()),
             || Update::Tailscale(tailscale()),
+            || {
+                let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
+                    .ok()
+                    .map(|s| s.trim_end().to_owned())
+                    .filter(|s| !s.is_empty());
+                Update::Hostname(hostname)
+            },
             || {
                 Update::Volume(
                     command("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
@@ -167,16 +177,17 @@ fn space(available: u64, total: u64, bytes_per_unit: u64) -> Option<Meter> {
     if total == 0 || bytes_per_unit == 0 {
         return None;
     }
-    let gib = available as f64 * bytes_per_unit as f64 / (1_u64 << 30) as f64;
+    let used = total.saturating_sub(available);
+    let gib = |units: u64| units as f64 * bytes_per_unit as f64 / (1_u64 << 30) as f64;
     Some(Meter {
-        text: format!("{gib:.0} GiB free"),
-        fraction: (available as f64 / total as f64).clamp(0.0, 1.0),
+        text: format!("{:.0}/{:.0} GiB", gib(used), gib(total)),
+        fraction: used as f64 / total as f64,
     })
 }
 
 fn disk() -> Option<Meter> {
     let fs = rustix::fs::statvfs("/").ok()?;
-    space(fs.f_bavail, fs.f_blocks, fs.f_frsize)
+    space(fs.f_bfree, fs.f_blocks, fs.f_frsize)
 }
 
 fn memory(info: &str) -> Option<Meter> {

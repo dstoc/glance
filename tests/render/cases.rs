@@ -10,8 +10,8 @@ fn station(wifi: bool) -> Metrics {
         })
     };
     Metrics {
-        disk: meter("184 GiB free", 0.71),
-        memory: meter("22 GiB free", 0.68),
+        disk: meter("400/512 GiB", 400.0 / 512.0),
+        memory: meter("22/32 GiB", 22.0 / 32.0),
         load: meter("0.82", 0.44),
         network: Some(Network {
             wifi,
@@ -19,6 +19,7 @@ fn station(wifi: bool) -> Metrics {
             ssid: wifi.then(|| "Home-5G".into()),
         }),
         tailscale: Some(!wifi),
+        hostname: Some(if wifi { "sl4" } else { "ld" }.into()),
         volume: Some(Volume {
             percent: 45,
             muted: false,
@@ -52,24 +53,48 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
         (&m.memory, 126, BLUE),
         (&m.load, 160, PURPLE),
     ] {
-        let actual = sample(264, y + h - HEIGHT);
-        let expected = if value.is_some() { tint } else { 0x3d424c };
-        assert_eq!(
-            actual,
-            0xff000000 | expected,
-            "{name}: incorrect meter at {y}"
+        let fraction = value.as_ref().map_or(0.0, |v| v.fraction);
+        // Sample across the meter's centerline, including either side of the fixture fills.
+        for x in [264, 311, 319, 347, 355, 361, 369, 390] {
+            let expected = if f64::from(x - 251) / 146.0 < fraction {
+                tint
+            } else {
+                0x3d424c
+            };
+            assert_eq!(
+                sample(x, y + h - HEIGHT),
+                0xff000000 | expected,
+                "{name}: meter at {x},{y}"
+            );
+        }
+    }
+    let icon_pixel = |x, y| sample(x, y + h - HEIGHT) & 0xffffff;
+    if let Some(connected) = m.tailscale {
+        let dots = [
+            [MUTED_DOT, MUTED_DOT, MUTED_DOT],
+            [WHITE, WHITE, WHITE],
+            [MUTED_DOT, WHITE, MUTED_DOT],
+        ];
+        for (row, y) in [201, 207, 214].into_iter().enumerate() {
+            for (col, x) in [187, 193, 200].into_iter().enumerate() {
+                if connected || row + col != 2 {
+                    assert_eq!(icon_pixel(x, y), dots[row][col], "{name}: dot at {x},{y}");
+                }
+            }
+        }
+    } else {
+        assert!(
+            (200..215).any(|y| (187..197).all(|x| icon_pixel(x, y) != icon_pixel(181, y))),
+            "{name}: missing dash"
         );
     }
-    // Sample the solid strokes of the icon and label separately. A disconnected
-    // provider still names Tailscale and must not look like an unavailable one.
-    if let Some(connected) = m.tailscale {
-        let color = if connected { GREEN } else { RED };
-        for columns in [184..205, 212..295] {
-            let has_tint = columns
-                .into_iter()
-                .any(|x| (194..219).any(|y| sample(x, y + h - HEIGHT) == 0xff000000 | color));
-            assert!(has_tint, "{name}: missing footer tint");
-        }
+    // Sample across the entire diagonal, including the gaps between dots.
+    for x in 185..202 {
+        assert_eq!(
+            icon_pixel(x, 400 - x) == RED,
+            m.tailscale == Some(false),
+            "{name}: slash at {x}"
+        );
     }
 
     if let Some(dir) = std::env::var_os("GLANCE_SCREENSHOT_DIR") {
@@ -104,6 +129,7 @@ fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions
     let mut m = station(true);
     m.network.as_mut().unwrap().ssid = Some("A very long wireless network name".into());
     m.volume.as_mut().unwrap().muted = true;
+    m.hostname = Some("upstairs-workstation".into());
     let workspaces: Vec<_> = [1, 2, 4, 5, 8, 11, 14, 18, 135, u32::MAX]
         .into_iter()
         .map(|n| (n, n == u32::MAX))
@@ -116,4 +142,28 @@ fn separate_outputs_preserve_visible_empty_workspace_and_wrap_without_collisions
         &Metrics::default(),
         1,
     );
+}
+
+#[test]
+fn hostname_label_is_independent_of_tailscale_state() {
+    let mut metrics = Metrics::default();
+    let label = |m: &Metrics| {
+        let frame = pixels(&[], m, "10:37", "Mon 30 Nov", 1).unwrap();
+        let mut text = Vec::new();
+        for y in 193..220 {
+            let row = y * WIDTH as usize;
+            text.extend_from_slice(&frame[(row + 212) * 4..(row + 299) * 4]);
+        }
+        text
+    };
+    let unavailable = label(&metrics);
+    metrics.hostname = Some("desk".into());
+    let desk = label(&metrics);
+    assert_ne!(desk, unavailable);
+    for state in [true, false] {
+        metrics.tailscale = Some(state);
+        assert_eq!(desk, label(&metrics));
+    }
+    metrics.hostname = Some("laptop".into());
+    assert_ne!(desk, label(&metrics));
 }
