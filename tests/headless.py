@@ -53,10 +53,14 @@ def test_panel(glance, runtime):
             "River display", lambda: display.exists() and display.read_text().strip())
         config = runtime / "config.toml"
         config.write_text("version = 1\n")
-        start("stile", "run", "--session", "nested", "--config", config)
-        eventually("Stile socket", lambda: list(runtime.glob("stile-*/stile.sock")))
+        manager = ("stile", "run", "--session", "nested", "--config", config)
+        wm = start(*manager)
         def outputs_ready():
-            names = [row["name"] for row in stile("get", "outputs") if row.get("visible_workspace")]
+            try:
+                rows = stile("get", "outputs")
+            except subprocess.CalledProcessError:
+                return None  # The replacement WM may still be binding its socket.
+            names = [row["name"] for row in rows if row.get("visible_workspace")]
             return names if len(names) == 2 else None
 
         outputs = eventually("two adopted outputs", outputs_ready)
@@ -115,6 +119,38 @@ def test_panel(glance, runtime):
         assert stile("get", "windows") == windows, "hiding Glance changed focus or geometry"
         print("Confirmed both bottom-left panels, focus, geometry and Mod release", flush=True)
 
+        # Recreate the non-focused head while Mod remains held. The new wl_output has a new ID.
+        peer = next(output for output in outputs if output != stile("get", "focused")["output"])
+        keyboard = hold_mod()
+        eventually("panel before hotplug", lambda: shown(peer))
+        for enabled in [False, True]:
+            patch = json.dumps({"name": peer, "enabled": enabled})
+            stile("output", "configure", "--json", patch)
+            eventually("output configuration", lambda: any(
+                row["name"] == peer and row["enabled"] == enabled
+                and (row["visible_workspace"] is not None) == enabled
+                for row in stile("get", "outputs")))
+        eventually("panel on returning output", lambda: shown(peer))
+
+        # Stop the WM separately from River. The subscription loss must clear stale panels.
+        wm.terminate()
+        wm.wait(timeout=5)
+        eventually("panel hidden after Stile disconnect", lambda: frame(peer) == baseline[peer])
+        start(*manager)
+        eventually("replacement Stile outputs", outputs_ready)
+        state = stile("get", "state")
+        if not state["active_modifiers"] & state["mod_mask"]:
+            # River may first notify a newly started WM about an already-held key on release.
+            assert frame(peer) == baseline[peer]
+            keyboard.stdin.close()
+            assert keyboard.wait(timeout=5) == 0
+            keyboard = hold_mod()
+        eventually("panel after Stile reconnect", lambda: shown(peer))
+        keyboard.stdin.close()
+        assert keyboard.wait(timeout=5) == 0
+        eventually("panel hidden after reconnect and release", lambda: frame(peer) == baseline[peer])
+        assert panel.poll() is None
+        print("Confirmed disable/enable and Stile disconnect/reconnect under held Mod", flush=True)
     finally:
         for child in reversed(children):
             if child.poll() is None:

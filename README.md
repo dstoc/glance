@@ -22,6 +22,8 @@ To start Glance automatically, add the command to the existing startup list in S
 exec = [["glance"]]
 ```
 
+Glance reconnects automatically if Stile restarts. If you hold Mod through a Stile v0.1.1 restart, release and press it again so the new window manager sees the key.
+
 Wi-Fi details use `iw`, Tailscale status uses `tailscale`, and the default sink’s volume uses WirePlumber’s `wpctl`. These optional probes use GNU `timeout`. Ethernet link speed, disk, memory and load use Linux system interfaces directly.
 
 ## Verify
