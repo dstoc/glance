@@ -2,8 +2,10 @@
 
 Usage: python3 tests/headless.py target/debug/glance
 Requires River 0.5, Stile with workspace/output subscriptions, grim, foot and wtype.
+Set GLANCE_TEST_GPU=1 to check focus-pulse pixels with a Vulkan adapter (Mesa lavapipe works).
 """
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import signal
@@ -44,6 +46,76 @@ def test_panel(glance, runtime):
 
     def frame(output):
         return command("grim", "-t", "ppm", "-o", output, "-")
+
+    def focus_pulses(outputs):
+        # Put one stationary, cursorless monochrome window on each output. Blue pixels
+        # must come from Glance, and the unchanged desktop is an exact cleanup oracle.
+        clients = []
+        for output in stile("get", "outputs"):
+            workspace = output["visible_workspace"]
+            stile("workspace", str(workspace))
+            start("foot", "--config=/dev/null", "sh", "-c",
+                  "printf '\\033[?25l'; exec sleep 3600")
+
+            def new_window():
+                return next((w["id"] for w in stile("get", "windows")
+                             if w["workspace"] == workspace and w["id"] not in clients), None)
+
+            wid = eventually("new terminal", new_window)
+            clients.append(wid)
+            stile("floating", "on", "--window", wid)
+            area = output["usable_rect"]
+            stile("window", "geometry", "--window", wid, "--json",
+                  json.dumps({"x": area["x"] + 100, "y": area["y"] + 100,
+                              "width": 360, "height": 240}))
+
+        def has_wave(image):
+            rgb = image.split(b"\n", 3)[3]
+            return any(b > 50 and b > r + 25 for r, b in zip(rgb[::123], rgb[2::123]))
+
+        def quiet(output):
+            image = frame(output)
+            return None if has_wave(image) else image
+
+        assert len(clients) == len(outputs) == 2
+        assert not stile("get", "state")["active_modifiers"]
+        # Allow the focus/resize events caused by fixture creation to settle first.
+        time.sleep(0.5)
+        before = {output: eventually("idle desktop", lambda: quiet(output)) for output in outputs}
+
+        def observe(output):
+            deadline = time.monotonic() + 0.65
+            while time.monotonic() < deadline:
+                image = frame(output)
+                if has_wave(image):
+                    return image
+            return None
+
+        # A slow runner may miss a brief animation while taking a screenshot. Retry
+        # the pair, always retargeting as soon as the first visible wave is captured.
+        for _ in range(3):
+            observed = {}
+            for wid in clients:
+                stile("focus", "--window", wid)
+                focus = stile("get", "focused")
+                assert focus["window"]["id"] == wid
+                output = focus["output"]
+                observed[output] = observe(output)
+            if set(observed) == set(outputs) and all(observed.values()):
+                break
+        else:
+            raise AssertionError("did not capture the focus pulse on both outputs")
+        for output in outputs:
+            eventually(f"focus effect removed on {output}", lambda: frame(output) == before[output])
+        if directory := env.get("GLANCE_SCREENSHOT_DIR"):
+            from PIL import Image
+            path = Path(directory)
+            path.mkdir(parents=True, exist_ok=True)
+            for output, ppm in observed.items():
+                with Image.open(BytesIO(ppm)) as image:
+                    image.save(path / f"focus-pulse-river-{output}.png")
+        assert not stile("get", "state")["exclusive_layer_focus"]
+        print("Confirmed cross-output focus pulses and clean desktops with Mod released", flush=True)
 
     try:
         start("river", "-no-xwayland", "-c",
@@ -214,6 +286,8 @@ def test_panel(glance, runtime):
         keyboard.stdin.close()
         assert keyboard.wait(timeout=5) == 0
         print("Confirmed workspace allocation, pruning and swap in both rendered headers", flush=True)
+        if env.get("GLANCE_TEST_GPU") == "1":
+            focus_pulses(outputs)
     finally:
         for child in reversed(children):
             if child.poll() is None:

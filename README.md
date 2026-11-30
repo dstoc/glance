@@ -8,6 +8,12 @@ On devices with a system battery, the Battery row below Load shows the current c
 
 The white-and-gray Tailscale mark sits beside the machine’s hostname. A red diagonal slash across the mark indicates a disconnected client. If status is unavailable, a dash appears beside the hostname. On Wi-Fi, the network name appears below the link speed. Glance samples status each time the panel appears.
 
+## Window focus
+
+When focus moves to a different window, a blue pulse follows its outline and expands across that monitor over 300 ms. It works with Mod released. If focus moves again, the old outline stops expanding and fades over 40 ms while the new window gets its own pulse. The overlay passes pointer input through to the desktop.
+
+The effect uses a transparent Vulkan surface. Install the Vulkan driver for your GPU to see it. The status panel runs independently of GPU effect support.
+
 ## Run
 
 Use River with [Stile](https://github.com/dstoc/stile) v0.1.1 or later. Glance runs as an ordinary Wayland client and finds Stile through the `stile` executable on your `PATH`.
@@ -39,5 +45,7 @@ GLANCE_SCREENSHOT_DIR=target/screenshots scripts/all-checks.sh
 ```
 
 CI also runs Glance in a two-output headless River session. To run that check locally, install River, Stile, grim, foot and wtype and set `GLANCE_TEST_RIVER=1` when running `scripts/all-checks.sh`.
+
+Set `GLANCE_TEST_GPU=1` to require the focus-pulse checks. A Vulkan driver such as Mesa Lavapipe supports headless rendering. With `GLANCE_SCREENSHOT_DIR` set, the shader test saves frames every 20 ms. The River test also saves a screenshot of each output during a focus change and uses Python Pillow to encode those captures.
 
 See the [proposal and reference designs](docs/proposal.md), [manifesto](manifesto.md) and [contributor guidelines](AGENTS.md).

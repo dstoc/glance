@@ -32,11 +32,17 @@ On Wi-Fi, show the wireless icon beside the negotiated link speed and the networ
 
 ### Stile subscription
 
-Start one long-lived `stile subscribe workspace output modifiers lock passthrough` child process and read newline-delimited JSON from stdout. The CLI handles socket discovery. The initial `snapshot` supplies everything Glance needs from Stile, including whether Mod is already held. The subscription contract is described in [Stile PR 6](https://github.com/dstoc/stile/pull/6).
+Start one long-lived `stile subscribe workspace output modifiers lock passthrough focus` child process and read newline-delimited JSON from stdout. The CLI handles socket discovery. The initial `snapshot` supplies everything Glance needs from Stile, including whether Mod is already held. The subscription contract is described in [Stile PR 6](https://github.com/dstoc/stile/pull/6).
 
 Keep the latest workspace and output lists. Match workspace rows to outputs by connector name, highlight `visible`, and omit parked rows whose `output` is null. Replace each list when its event arrives. Process every event in stream order, including events that share a revision. Reconcile panels as outputs appear and disappear.
 
 Show the panels when `(active_modifiers & mod_mask) != 0` and the session is unlocked with shortcut passthrough off. Recompute visibility on modifier, lock and passthrough events so a Stile config reload or a lock while Mod is held takes effect. If the stream closes, hide every panel, restart the child with a short backoff, and rebuild from its next snapshot.
+
+### Focus pulse
+
+A focus change starts a 300 ms shader animation on a separate, click-through surface covering the focused output. A blue outline brightens at the focused window’s border and expands toward the output edges while preserving the window’s rectangular profile. The initial snapshot and repeated notifications for the same window are silent. Glance looks up the focused window’s rectangle asynchronously and matches the reply to the latest focus change and Stile instance.
+
+On interruption, freeze the old wave and fade it out over 40 ms. Start the next wave as soon as its geometry arrives. Keep one active wave and one fading tail across all outputs. Lock, shortcut passthrough and loss of the Stile connection cancel pending effects. Mod controls the status panel independently.
 
 ### Rendering and status collection
 

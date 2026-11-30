@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Install build and headless test dependencies
         run: |
-          pacman -Syu --noconfirm --needed git gcc rustup python zstd pkgconf cairo ttf-dejavu river grim foot wtype curl
+          pacman -Syu --noconfirm --needed git gcc rustup python python-pillow zstd pkgconf cairo ttf-dejavu river grim foot wtype curl wayland vulkan-icd-loader vulkan-swrast
       - name: Install Stile for the compositor test
         run: |
           curl --fail --location --retry 3 --output /tmp/stile.tar.gz \
@@ -32,6 +32,7 @@ jobs:
         env:
           GLANCE_SCREENSHOT_DIR: target/screenshots
           GLANCE_TEST_RIVER: 1
+          GLANCE_TEST_GPU: 1
       - uses: actions/upload-artifact@v4
         with:
           name: glance-render-tests
