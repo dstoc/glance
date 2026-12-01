@@ -36,7 +36,7 @@ fn check_panel(name: &str, workspaces: &[(u32, bool)], m: &Metrics, scale: u32) 
     assert_eq!(image.width() as u32, w * scale);
     assert_eq!(image.height() as u32, h * scale);
     let frame = pixels(workspaces, m, "10:37", "Mon 30 Nov", scale).unwrap();
-    assert_eq!(frame.as_slice(), image.data().unwrap().as_ref());
+    assert_eq!(frame.as_slice(), &*image.data().unwrap());
     let sample = |x: u32, y: u32| {
         let index = (y * scale) as usize * stride + (x * scale * 4) as usize;
         u32::from_ne_bytes(frame[index..index + 4].try_into().unwrap())

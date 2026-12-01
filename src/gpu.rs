@@ -1,11 +1,9 @@
-//! GPU resources shared by focus-effect surfaces. Panel rendering uses Cairo independently.
+//! GPU resources shared by both shader effects.
 use crate::pulse::Sample;
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
 use std::{
-    cell::RefCell,
-    collections::HashMap,
     ptr::NonNull,
     sync::{
         Arc,
@@ -20,13 +18,19 @@ pub(crate) struct Gpu {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    shader: wgpu::ShaderModule,
-    pipelines: RefCell<HashMap<TextureFormat, wgpu::RenderPipeline>>,
+    vertex: wgpu::ShaderModule,
+    pub(crate) builtin_focus: Shader,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     layout: wgpu::PipelineLayout,
     failed: Arc<AtomicBool>,
 }
+
+const FOCUS: &str = include_str!("focus-pulse.wgsl");
+const BACKGROUND: &str = include_str!("background.wgsl");
+const FORMATS: [TextureFormat; 2] = [TextureFormat::Bgra8Unorm, TextureFormat::Rgba8Unorm];
+
+pub(crate) struct Shader([wgpu::RenderPipeline; 2]);
 
 pub(crate) struct Target {
     surface: wgpu::Surface<'static>,
@@ -52,14 +56,14 @@ impl Gpu {
         let flag = failed.clone();
         device.on_uncaptured_error(Arc::new(move |error| {
             if !flag.swap(true, Ordering::Relaxed) {
-                eprintln!("glance: focus GPU: {error}");
+                eprintln!("glance: GPU: {error}");
             }
         }));
         let flag = failed.clone();
         device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
-        let shader = device.create_shader_module(wgpu::include_wgsl!("focus-pulse.wgsl"));
+        let vertex = device.create_shader_module(wgpu::include_wgsl!("fullscreen.wgsl"));
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pulse uniforms"),
+            label: Some("shader uniforms"),
             size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -72,7 +76,7 @@ impl Gpu {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size: wgpu::BufferSize::new(80),
                 },
                 count: None,
             }],
@@ -90,53 +94,80 @@ impl Gpu {
             bind_group_layouts: &[Some(&group_layout)],
             immediate_size: 0,
         });
-        let gpu = Self {
+        let builtin_focus = Self::compile(&device, &layout, &vertex, FOCUS, "focus pulse")?;
+        Ok(Self {
             instance,
             adapter,
             device,
             queue,
-            shader,
+            vertex,
+            builtin_focus,
             uniform,
             group,
             layout,
-            pipelines: RefCell::default(),
             failed,
-        };
-        gpu.prepare_pipeline(TextureFormat::Bgra8Unorm);
-        if gpu.failed.load(Ordering::Relaxed) {
-            return Err("could not initialize focus shader".into());
-        }
-        Ok(gpu)
+        })
     }
 
-    fn prepare_pipeline(&self, format: TextureFormat) {
-        self.pipelines
-            .borrow_mut()
-            .entry(format)
-            .or_insert_with(|| {
-                self.device
-                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                        label: Some("focus pulse"),
-                        layout: Some(&self.layout),
-                        vertex: wgpu::VertexState {
-                            module: &self.shader,
-                            entry_point: Some("vs_main"),
-                            compilation_options: Default::default(),
-                            buffers: &[],
-                        },
-                        fragment: Some(wgpu::FragmentState {
-                            module: &self.shader,
-                            entry_point: Some("fs_main"),
-                            compilation_options: Default::default(),
-                            targets: &[Some(format.into())],
-                        }),
-                        primitive: Default::default(),
-                        depth_stencil: None,
-                        multisample: Default::default(),
-                        multiview_mask: None,
-                        cache: None,
-                    })
-            });
+    pub(crate) fn focus_shader(&self, source: &str) -> Result<Shader, String> {
+        Self::compile(
+            &self.device,
+            &self.layout,
+            &self.vertex,
+            source,
+            "focus pulse",
+        )
+    }
+
+    pub(crate) fn background_shader(&self, source: &str) -> Result<Shader, String> {
+        Self::compile(
+            &self.device,
+            &self.layout,
+            &self.vertex,
+            &format!("{BACKGROUND}\n{source}"),
+            "background",
+        )
+    }
+
+    fn compile(
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        vertex: &wgpu::ShaderModule,
+        source: &str,
+        label: &str,
+    ) -> Result<Shader, String> {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let fragment = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipelines = FORMATS.map(|format| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: vertex,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &fragment,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        match pollster::block_on(scope.pop()) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(Shader(pipelines)),
+        }
     }
 
     /// # Safety
@@ -146,6 +177,7 @@ impl Gpu {
         &self,
         conn: &Connection,
         wl: &WlSurface,
+        transparent: bool,
     ) -> Result<Target, String> {
         let display = NonNull::new(conn.backend().display_ptr().cast()).ok_or("null display")?;
         let window = NonNull::new(wl.id().as_ptr().cast()).ok_or("null surface")?;
@@ -163,17 +195,19 @@ impl Gpu {
             .get_default_config(&self.adapter, 1, 1)
             .ok_or("GPU cannot present to this output")?;
         let caps = surface.get_capabilities(&self.adapter);
-        config.alpha_mode = [
-            CompositeAlphaMode::PreMultiplied,
-            CompositeAlphaMode::PostMultiplied,
-        ]
-        .into_iter()
-        .find(|mode| caps.alpha_modes.contains(mode))
-        .ok_or("surface lacks transparent presentation")?;
-        config.format = [TextureFormat::Bgra8Unorm, TextureFormat::Rgba8Unorm]
+        if transparent {
+            config.alpha_mode = [
+                CompositeAlphaMode::PreMultiplied,
+                CompositeAlphaMode::PostMultiplied,
+            ]
+            .into_iter()
+            .find(|mode| caps.alpha_modes.contains(mode))
+            .ok_or("surface lacks transparent presentation")?;
+        }
+        config.format = FORMATS
             .into_iter()
             .find(|f| caps.formats.contains(f))
-            .ok_or("no compatible transparent RGBA format")?;
+            .ok_or("no compatible RGBA format")?;
         config.width = 0; // Configure on the first sized frame.
         Ok(Target {
             surface,
@@ -187,10 +221,11 @@ impl Gpu {
         target: &mut Target,
         size: (u32, u32),
         scale: u32,
-        samples: [Option<Sample>; 2],
+        shader: &Shader,
+        frame_values: impl FnOnce(bool) -> [f32; 20],
     ) -> Result<bool, String> {
         if self.failed.load(Ordering::Relaxed) {
-            return Err("focus GPU unavailable".into());
+            return Err("GPU unavailable".into());
         }
         let limit = self.device.limits().max_texture_dimension_2d;
         let dim = |logical: u32| {
@@ -215,31 +250,26 @@ impl Gpu {
                 return Ok(false);
             }
             CurrentSurfaceTexture::Validation => {
-                return Err("could not acquire focus surface".into());
+                return Err("could not acquire shader surface".into());
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        self.render_frame(
+        self.render(
             &view,
             target.config.format,
-            size,
-            scale,
-            samples,
-            target.config.alpha_mode == CompositeAlphaMode::PostMultiplied,
+            shader,
+            frame_values(target.config.alpha_mode == CompositeAlphaMode::PostMultiplied),
         );
         frame.present();
         Ok(true)
     }
 
-    fn render_frame(
-        &self,
-        view: &wgpu::TextureView,
-        format: TextureFormat,
+    pub(crate) fn focus_values(
         size: (u32, u32),
         scale: u32,
         samples: [Option<Sample>; 2],
         straight_alpha: bool,
-    ) {
+    ) -> [f32; 20] {
         let mut values = [0.0; 20];
         values[..4].copy_from_slice(&[
             size.0 as f32,
@@ -260,17 +290,25 @@ impl Gpu {
                 ]);
             }
         }
+        values
+    }
+
+    fn render(
+        &self,
+        view: &wgpu::TextureView,
+        format: TextureFormat,
+        shader: &Shader,
+        values: [f32; 20],
+    ) {
         self.queue.write_buffer(
             &self.uniform,
             0,
             values.map(f32::to_ne_bytes).as_flattened(),
         );
-        self.prepare_pipeline(format);
-        let pipelines = self.pipelines.borrow();
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("focus pulse"),
+                label: Some("Glance shader"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -282,7 +320,7 @@ impl Gpu {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&pipelines[&format]);
+            pass.set_pipeline(&shader.0[usize::from(format == TextureFormat::Rgba8Unorm)]);
             pass.set_bind_group(0, &self.group, &[]);
             pass.draw(0..3, 0..1);
         }

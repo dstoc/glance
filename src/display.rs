@@ -1,8 +1,15 @@
+mod background;
 mod effect;
 
-use self::effect::{Effect, EffectGpu};
+use self::{
+    background::Background,
+    effect::{Effect, EffectGpu, ShaderFile},
+};
 use crate::gpu::Gpu;
-use std::{borrow::Cow, collections::BTreeMap, error::Error, fs::File, io::Write, os::fd::AsFd};
+use std::{
+    borrow::Cow, collections::BTreeMap, error::Error, fs::File, io::Write, os::fd::AsFd,
+    time::Duration,
+};
 
 use calloop::LoopHandle;
 use calloop_wayland_source::WaylandSource;
@@ -26,6 +33,9 @@ type Size = (u32, u32);
 pub struct Display {
     outputs: BTreeMap<u32, Output>,
     gpu: EffectGpu,
+    focus_shader: ShaderFile,
+    background_shader: ShaderFile,
+    background_settings: Option<(f32, Duration)>,
     connection: Connection,
     queue: QueueHandle<Self>,
     compositor: WlCompositor,
@@ -37,6 +47,9 @@ struct Output {
     proxy: wl_output::WlOutput,
     name: Option<String>,
     scale: u32,
+    refresh: Duration,
+    background: Option<Background>,
+    background_closed: bool,
     closed: bool,
     panel: Option<Panel>,
     effect: Option<Effect>,
@@ -132,6 +145,9 @@ impl Display {
         let mut state = Self {
             connection: conn.clone(),
             gpu: EffectGpu::Starting,
+            focus_shader: ShaderFile::default(),
+            background_shader: ShaderFile::default(),
+            background_settings: None,
             compositor: globals.bind(&qh, 3..=4, ())?,
             layers: globals.bind(&qh, 1..=1, ())?,
             shm: globals.bind(&qh, 1..=1, ())?,
@@ -161,6 +177,9 @@ impl Display {
                     proxy: registry.bind(id, 4, &self.queue, id),
                     name: None,
                     scale: 1,
+                    refresh: Duration::from_millis(17),
+                    background: None,
+                    background_closed: false,
                     closed: false,
                     panel: None,
                     effect: None,
@@ -273,6 +292,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Display {
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(output) = state.outputs.remove(&name) {
                     drop(output.effect);
+                    drop(output.background);
                     drop(output.panel);
                     output.proxy.release();
                 }
@@ -296,6 +316,14 @@ impl Dispatch<wl_output::WlOutput, u32> for Display {
         };
         match event {
             wl_output::Event::Name { name } => output.name = Some(name),
+            wl_output::Event::Mode {
+                flags: wayland_client::WEnum::Value(flags),
+                refresh,
+                ..
+            } if flags.contains(wl_output::Mode::Current) && refresh > 0 => {
+                output.refresh = Duration::from_secs_f64(1000.0 / f64::from(refresh));
+            }
+
             wl_output::Event::Scale { factor } => {
                 output.scale = factor.max(1) as u32;
                 if let Some(panel) = &mut output.panel {
@@ -319,7 +347,14 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for Display {
         let Some(output) = state.outputs.get_mut(id) else {
             return;
         };
-        if let Some(effect) = output.effect.as_mut().filter(|effect| &effect.role == role) {
+        let background = output
+            .background
+            .as_mut()
+            .filter(|background| &background.layer.role == role);
+        let effect = background
+            .map(|background| &mut background.layer)
+            .or_else(|| output.effect.as_mut().filter(|effect| &effect.role == role));
+        if let Some(effect) = effect {
             match event {
                 layer::Event::Configure {
                     serial,
@@ -329,9 +364,18 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for Display {
                     role.ack_configure(serial);
                     effect.size = (width, height);
                 }
-                layer::Event::Closed => {
+                layer::Event::Closed
+                    if output
+                        .effect
+                        .as_ref()
+                        .is_some_and(|effect| &effect.role == role) =>
+                {
                     output.effect = None;
                     output.effect_closed = true;
+                }
+                layer::Event::Closed => {
+                    output.background = None;
+                    output.background_closed = true;
                 }
                 _ => {}
             }
@@ -359,7 +403,7 @@ impl Dispatch<wl_callback::WlCallback, (u32, WlSurface)> for Display {
     fn event(
         state: &mut Self,
         _: &wl_callback::WlCallback,
-        _: wl_callback::Event,
+        event: wl_callback::Event,
         (id, surface): &(u32, WlSurface),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -372,6 +416,15 @@ impl Dispatch<wl_callback::WlCallback, (u32, WlSurface)> for Display {
         }
         if let Some(effect) = output.effect.as_mut().filter(|e| &e.surface == surface) {
             effect.frame_pending = false;
+        }
+        if let Some(background) = output
+            .background
+            .as_mut()
+            .filter(|background| &background.layer.surface == surface)
+            && let wl_callback::Event::Done { callback_data } = event
+        {
+            background.layer.frame_pending = false;
+            background.callback = Some(callback_data);
         }
     }
 }

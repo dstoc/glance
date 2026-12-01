@@ -18,3 +18,5 @@ cairo-rs = { version = "0.22", default-features = false, features = ["png"] }
 pollster = "0.4"
 raw-window-handle = "0.6"
 wgpu = { version = "29", default-features = false, features = ["std", "wgsl", "vulkan"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+notify = { version = "9.0.0", default-features = false }

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-const PULSE: Duration = Duration::from_millis(300);
+pub const DEFAULT_DURATION: Duration = Duration::from_millis(300);
 const TAIL: Duration = Duration::from_millis(40);
 
 /// The window rectangle in logical coordinates relative to its output.
@@ -21,7 +21,7 @@ pub struct FocusTarget {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
     pub rect: Rect,
-    /// Position on the shader's 300 ms timeline, normalized to [0, 1].
+    /// Position on the shader's active timeline, normalized to [0, 1].
     pub age: f32,
     /// Opacity multiplier for retiring a wave from its sampled brightness.
     pub gain: f32,
@@ -30,13 +30,14 @@ pub struct Sample {
 struct Wave {
     target: FocusTarget,
     started: Instant,
+    duration: Duration,
 }
 
 impl Wave {
     fn sample(&self, now: Instant) -> Sample {
         Sample {
             rect: self.target.rect,
-            age: now.duration_since(self.started).as_secs_f32() / PULSE.as_secs_f32(),
+            age: now.duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32(),
             gain: 1.0,
         }
     }
@@ -48,13 +49,27 @@ struct Tail {
     expires: Instant,
 }
 
-#[derive(Default)]
 pub struct Pulses {
+    duration: Duration,
     active: Option<Wave>,
     tail: Option<Tail>,
 }
 
+impl Default for Pulses {
+    fn default() -> Self {
+        Self {
+            duration: DEFAULT_DURATION,
+            active: None,
+            tail: None,
+        }
+    }
+}
+
 impl Pulses {
+    pub fn set_duration(&mut self, duration: Duration) {
+        self.duration = duration;
+    }
+
     pub fn start(&mut self, target: FocusTarget, now: Instant) {
         if self.active.is_some() {
             self.retire(now);
@@ -62,6 +77,7 @@ impl Pulses {
         self.active = Some(Wave {
             target,
             started: now,
+            duration: self.duration,
         });
     }
 
@@ -70,7 +86,7 @@ impl Pulses {
         self.tail = self
             .active
             .take()
-            .filter(|w| now < w.started + PULSE)
+            .filter(|w| now.duration_since(w.started) < w.duration)
             .map(|w| Tail {
                 frozen: w.sample(now),
                 output: w.target.output,
@@ -108,7 +124,7 @@ impl Pulses {
         let active = self
             .active
             .as_ref()
-            .filter(|w| w.target.output == output && now < w.started + PULSE)
+            .filter(|w| w.target.output == output && now.duration_since(w.started) < w.duration)
             .map(|w| w.sample(now));
         [tail, active]
     }
@@ -116,7 +132,9 @@ impl Pulses {
     /// Wake to remove expired surfaces even when a compositor withholds frame callbacks.
     pub fn deadline(&self, now: Instant) -> Option<Instant> {
         [
-            self.active.as_ref().map(|w| w.started + PULSE),
+            self.active
+                .as_ref()
+                .and_then(|w| w.started.checked_add(w.duration)),
             self.tail.as_ref().map(|t| t.expires),
         ]
         .into_iter()

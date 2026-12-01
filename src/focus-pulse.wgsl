@@ -9,12 +9,6 @@ struct Frame {
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let triangle = array(vec2(-1., -1.), vec2(3., -1.), vec2(-1., 3.));
-    return vec4(triangle[index], 0., 1.);
-}
-
 fn border_distance(p: vec2<f32>, rect: vec4<f32>) -> f32 {
     let half = rect.zw * 0.5;
     let r = min(5., min(half.x, half.y));

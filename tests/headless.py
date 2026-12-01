@@ -7,6 +7,7 @@ Set GLANCE_TEST_GPU=1 to check focus-pulse pixels with a Vulkan adapter (Mesa la
 import json
 from io import BytesIO
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -34,7 +35,7 @@ def test_panel(glance, runtime):
     children = []
 
     def start(*args, **kw):
-        proc = subprocess.Popen(args, env=env, start_new_session=True, **kw)
+        proc = subprocess.Popen(args, env=kw.pop("env", env), start_new_session=True, **kw)
         children.append(proc)
         return proc
 
@@ -116,6 +117,167 @@ def test_panel(glance, runtime):
                     image.save(path / f"focus-pulse-river-{output}.png")
         assert not stile("get", "state")["exclusive_layer_focus"]
         print("Confirmed cross-output focus pulses and clean desktops with Mod released", flush=True)
+
+    def shader_settings(outputs):
+        directory = runtime / "shaders"
+        directory.mkdir()
+        config = directory / "config.toml"
+        wallpaper = directory / "wallpaper.wgsl"
+        focus = directory / "focus.wgsl"
+        trace = runtime / "shader-trace.log"
+
+        def save(path, source):
+            pending = path.with_suffix(".tmp")
+            pending.write_text(source)
+            pending.replace(path)
+
+        def settings(speed):
+            save(config, f"""[background]
+shader = "wallpaper.wgsl"
+speed = {speed}
+max_fps = 20
+[focus_effect]
+shader = "focus.wgsl"
+duration_ms = 900
+""")
+
+        moving = """fn shade(uv: vec2f, resolution: vec2f, time: f32) -> vec3f {
+    return vec3f(0.14, 0.15 + 0.1 * sin(time * 10.0), 0.07);
+}
+"""
+        save(wallpaper, moving)
+        save(focus, "invalid WGSL")
+        settings(1)
+        with trace.open("w") as log:
+            start(glance, "--config", config, env=env | {"WAYLAND_DEBUG": "client"}, stderr=log)
+
+        def layers():
+            log = trace.read_text(errors="replace")
+            ids = dict(re.findall(r'wl_output([@#]\d+)\.name\("([^"]+)"\)', log))
+            layers = re.findall(
+                r'get_layer_surface\([^,]+, (wl_surface[@#]\d+), wl_output([@#]\d+), '
+                r'[^,]+, "glance-background"\)', log)
+            found = {ids[output]: surface for surface, output in layers if output in ids}
+            return found if set(found) == set(outputs) else None
+
+        surfaces = eventually("background surfaces on both outputs", layers)
+
+        def counters(output):
+            log = trace.read_text(errors="replace")
+            prefix = surfaces[output] + "."
+            return log.count(prefix + "frame("), log.count(prefix + "attach(")
+
+        def advancing(output):
+            before = counters(output)
+            return eventually("background frames on " + output, lambda: all(
+                new > old for old, new in zip(before, counters(output))))
+
+        for output in outputs:
+            advancing(output)
+        # Validate the cap against compositor traces. Background commits used only
+        # to request a callback do not attach a new buffer.
+        before = counters(outputs[0])[1]
+        time.sleep(0.45)
+        assert 1 <= counters(outputs[0])[1] - before <= 10
+
+        primary = stile("get", "focused")["output"]
+        peer = next(output for output in outputs if output != primary)
+        area = next(row["usable_rect"] for row in stile("get", "outputs") if row["name"] == primary)
+        workspace = next(row["visible_workspace"] for row in stile("get", "outputs")
+                         if row["name"] == primary)
+        stile("workspace", str(workspace))
+        stile("workspace", "31")
+
+        def window(alpha=1):
+            previous = {row["id"] for row in stile("get", "windows")}
+            child = start("foot", "--config=/dev/null", "-o", f"colors.alpha={alpha}",
+                          "-o", "csd.size=0",
+                          "sh", "-c", "printf '\\033[?25l'; exec sleep 3600")
+            wid = eventually("new test window", lambda: next(
+                (row["id"] for row in stile("get", "windows") if row["id"] not in previous), None))
+            return child, wid
+
+        def geometry(wid, x, width, height=None):
+            stile("floating", "on", "--window", wid)
+            stile("window", "geometry", "--window", wid, "--json",
+                  json.dumps(dict(x=area["x"] + x, y=area["y"],
+                                  width=width, height=height or area["height"])))
+
+        def idle():
+            # Let in-flight requests settle after the last compositor transaction.
+            time.sleep(0.25)
+            covered = counters(primary)
+            advancing(peer)
+            time.sleep(0.25)
+            assert counters(primary) == covered, (
+                "covered background kept requesting frames or presenting", covered, counters(primary))
+
+        cover, wid = window()
+        stile("fullscreen", "on", "--window", wid)
+        idle()
+        stile("fullscreen", "off", "--window", wid)
+        half = area["width"] // 2
+        geometry(wid, 0, half)
+        advancing(primary)
+        other, other_id = window()
+        geometry(other_id, half, area["width"] - half)
+        idle()
+        other.terminate()
+        other.wait(timeout=5)
+        advancing(primary)
+
+        transparent, translucent = window(0.5)
+        stile("fullscreen", "on", "--window", translucent)
+        advancing(primary)
+        transparent.terminate()
+        transparent.wait(timeout=5)
+        cover.terminate()
+        cover.wait(timeout=5)
+
+        settings(0)
+        time.sleep(0.25)
+        still = {output: counters(output) for output in outputs}
+        save(wallpaper, "invalid shader")
+        eventually("background shader error", lambda: "wallpaper.wgsl:" in trace.read_text())
+        assert all(counters(output) == still[output] for output in outputs)
+        save(wallpaper, "fn shade(uv: vec2f, res: vec2f, time: f32) -> vec3f {"
+                        "return vec3f(0.75, 0.0, 0.0); }")
+        eventually("red still on the exposed workspace",
+                   lambda: b"\xbf\x00\x00" * 8 in frame(primary))
+        time.sleep(0.2)
+        assert all(counters(output) == (still[output][0], still[output][1] + 1)
+                   for output in outputs)
+        first, first_id = window()
+        second, second_id = window()
+        geometry(first_id, 80, half - 100, area["height"] // 2)
+        geometry(second_id, half, half - 100, area["height"] // 2)
+        stile("focus", "--window", second_id)
+        time.sleep(1)
+        assert "focus.wgsl:" in trace.read_text()
+
+        def pulse(wid, colour):
+            stile("focus", "--window", wid)
+            return eventually("configured focus shader", lambda: colour(frame(primary)), timeout=2)
+
+        def blue(ppm):
+            rgb = ppm.split(b"\n", 3)[3]
+            return any(b > 65 and b > r + 28 for r, b in zip(rgb[::33], rgb[2::33]))
+
+        pulse(first_id, blue)
+        save(focus, """@fragment fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0, 0.0, 1.0, 1.0);
+}
+""")
+        time.sleep(0.2)
+        pulse(second_id, lambda ppm: b"\xff\x00\xff" * 8 in ppm)
+        time.sleep(0.35)
+        assert b"\xff\x00\xff" * 8 in frame(primary), "custom pulse ended at the old duration"
+        eventually("custom focus effect cleared", lambda: b"\xff\x00\xff" * 8 not in frame(primary))
+        first.terminate()
+        second.terminate()
+        assert not stile("get", "state")["exclusive_layer_focus"]
+        print("Confirmed per-output wallpaper occlusion, FPS cap, static mode and shader reloads",
+              flush=True)
 
     try:
         start("river", "-no-xwayland", "-c",
@@ -288,6 +450,9 @@ def test_panel(glance, runtime):
         print("Confirmed workspace allocation, pruning and swap in both rendered headers", flush=True)
         if env.get("GLANCE_TEST_GPU") == "1":
             focus_pulses(outputs)
+            panel.terminate()
+            panel.wait(timeout=5)
+            shader_settings(outputs)
     finally:
         for child in reversed(children):
             if child.poll() is None:
