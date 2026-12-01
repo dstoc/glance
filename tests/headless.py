@@ -229,7 +229,8 @@ duration_ms = 900
         advancing(primary)
 
         transparent, translucent = window(0.5)
-        stile("fullscreen", "on", "--window", translucent)
+        # River puts an opaque backing behind fullscreen windows.
+        geometry(translucent, half, area["width"] - half)
         advancing(primary)
         transparent.terminate()
         transparent.wait(timeout=5)
