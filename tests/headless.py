@@ -190,8 +190,9 @@ duration_ms = 900
 
         def window(alpha=1):
             previous = {row["id"] for row in stile("get", "windows")}
-            child = start("foot", "--config=/dev/null", "-o", f"colors.alpha={alpha}",
-                          "-o", "csd.size=0",
+            child = start("foot", "--config=/dev/null", "-o", f"colors-dark.alpha={alpha}",
+                          "-o", f"colors-light.alpha={alpha}",
+                          "-o", "csd.size=0", "-o", "resize-by-cells=no",
                           "sh", "-c", "printf '\\033[?25l'; exec sleep 3600")
             wid = eventually("new test window", lambda: next(
                 (row["id"] for row in stile("get", "windows") if row["id"] not in previous), None))
@@ -210,7 +211,8 @@ duration_ms = 900
             advancing(peer)
             time.sleep(0.25)
             assert counters(primary) == covered, (
-                "covered background kept requesting frames or presenting", covered, counters(primary))
+                "covered background kept requesting frames or presenting", covered, counters(primary),
+                stile("get", "windows"), stile("get", "outputs"))
 
         cover, wid = window()
         stile("fullscreen", "on", "--window", wid)

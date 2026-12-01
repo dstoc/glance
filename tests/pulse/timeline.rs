@@ -100,4 +100,7 @@ fn configured_duration_applies_to_new_pulses_and_keeps_the_tail_length() {
     assert!((active.age - 0.2).abs() < f32::EPSILON);
     assert_eq!(pulses.deadline(at(340)), Some(at(400)));
     assert_eq!(pulses.samples("DP-1", at(400)), [None; 2]);
+    pulses.clear();
+    pulses.start(target("DP-1", 3), at(500));
+    assert_eq!(pulses.deadline(at(500)), Some(at(600)));
 }

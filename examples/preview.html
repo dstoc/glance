@@ -18,6 +18,7 @@
   label { display: flex; align-items: center; gap: .5rem; }
   select { font: inherit; }
   input[type="range"] { width: 7rem; accent-color: #80a4cd; }
+  #status:empty { display: none; }
   [hidden] { display: none !important; }
 </style>
 <h1>Glance shader preview</h1>
@@ -63,6 +64,14 @@ async function run() {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error("Open this page from localhost in a browser with WebGPU enabled.");
   const device = await adapter.requestDevice();
+  let frameRequest;
+  function stopped(message) {
+    cancelAnimationFrame(frameRequest);
+    status.textContent = message;
+    console.error(message);
+  }
+  device.lost.then(info => stopped("WebGPU device lost. " + info.message));
+  device.addEventListener("uncapturederror", event => stopped(event.error.message));
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({device, format, alphaMode: "premultiplied"});
@@ -171,9 +180,9 @@ async function run() {
     pass.draw(3);
     pass.end();
     device.queue.submit([encoder.finish()]);
-    requestAnimationFrame(draw);
+    frameRequest = requestAnimationFrame(draw);
   }
-  requestAnimationFrame(draw);
+  frameRequest = requestAnimationFrame(draw);
 }
 
 run().catch(error => { status.textContent = error.message; console.error(error); });

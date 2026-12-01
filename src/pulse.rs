@@ -109,7 +109,8 @@ impl Pulses {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.active = None;
+        self.tail = None;
     }
 
     pub fn samples(&self, output: &str, now: Instant) -> [Option<Sample>; 2] {
