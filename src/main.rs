@@ -1,3 +1,4 @@
+mod config;
 mod fade;
 
 use calloop::{EventLoop, channel};
@@ -12,6 +13,7 @@ use glance::{
 use std::{
     collections::BTreeMap,
     error::Error,
+    path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -19,10 +21,15 @@ enum Event {
     Desktop(Desktop),
     Metric(u64, Update),
     Focus(u64, FocusGeometry),
+    ReloadConfig,
 }
 
 struct App {
     display: Display,
+    config_path: Option<PathBuf>,
+    config: config::Config,
+    files: Option<config::Files>,
+    reload_config: bool,
     desktop_state: Desktop,
     focus_lookup: FocusLookup,
     focus_generation: u64,
@@ -60,6 +67,7 @@ impl App {
                     );
                 }
             }
+            Event::ReloadConfig => self.reload_config = true,
             Event::Metric(..) => {}
         }
     }
@@ -128,7 +136,36 @@ impl App {
         self.dirty = true;
     }
 
+    fn apply_config(&mut self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        match config::read(path) {
+            Ok(config) => self.config = config,
+            Err(error) => eprintln!("glance: {}: {error}", path.display()),
+        }
+        if let Some(files) = &mut self.files {
+            files.watch(path, &self.config);
+        }
+        self.pulses.set_duration(Duration::from_millis(
+            self.config.focus_effect.duration_ms.get(),
+        ));
+        self.display.configure_effects(
+            self.config.focus_effect.shader.as_deref(),
+            self.config.background.as_ref().map(|bg| {
+                (
+                    bg.shader.as_path(),
+                    bg.speed,
+                    Duration::from_secs_f64(1.0 / f64::from(bg.max_fps.get())),
+                )
+            }),
+        );
+    }
+
     fn draw(&mut self, now: Instant) -> Result<(), Box<dyn Error>> {
+        if std::mem::take(&mut self.reload_config) {
+            self.apply_config();
+        }
         let animating = self.fade.deadline(now).is_some();
         if !animating && !self.fade.visible() {
             self.panels.clear();
@@ -157,6 +194,7 @@ impl App {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    let config_path = config::path()?;
     let mut events = EventLoop::<App>::try_new()?;
     let handle = events.handle();
     let display = Display::connect(&handle, |app| &mut app.display)?;
@@ -176,9 +214,25 @@ fn run() -> Result<(), Box<dyn Error>> {
     let focus_lookup = FocusLookup::new(move |generation, geometry| {
         let _ = focus_updates.send(Event::Focus(generation, geometry));
     });
+    let files = config_path.as_ref().and_then(|_| {
+        let changes = tx.clone();
+        match config::Files::new(move || {
+            let _ = changes.send(Event::ReloadConfig);
+        }) {
+            Ok(files) => Some(files),
+            Err(error) => {
+                eprintln!("glance: cannot watch config or shaders: {error}");
+                None
+            }
+        }
+    });
     let _subscription = stile::subscribe(move |state| tx.send(Event::Desktop(state)).is_ok());
     let mut app = App {
         display,
+        config_path,
+        config: config::Config::default(),
+        files,
+        reload_config: true,
         desktop_state: Desktop::default(),
         focus_lookup,
         focus_generation: 0,

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glance shader preview</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; background: #10151d; color: #e1e7ee; }
+  body { max-width: 960px; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.6rem; }
+  #stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: #161d29; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .window { position: absolute; display: grid; align-content: start; overflow: hidden; border: 1px solid #3b4657;
+    border-radius: 5px; background: #202934; color: #aab5c5; font-size: .85rem; }
+  .window span { padding: .45rem .65rem; background: #2c3747; }
+  #first { inset: 18% 52% 24% 9%; }
+  #second { inset: 29% 8% 13% 55%; }
+  .controls { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin: 1rem 0; }
+  label { display: flex; align-items: center; gap: .5rem; }
+  select { font: inherit; }
+  input[type="range"] { width: 7rem; accent-color: #80a4cd; }
+  #status:empty { display: none; }
+  [hidden] { display: none !important; }
+</style>
+<h1>Glance shader preview</h1>
+<label>Effect
+  <select id="effect"><option value="background">Desktop background</option><option value="focus">Window focus</option></select>
+</label>
+<div id="stage">
+  <div class="window" id="first" hidden><span>Terminal</span></div>
+  <div class="window" id="second" hidden><span>Editor</span></div>
+  <canvas aria-label="Live shader preview"></canvas>
+</div>
+<p id="status" role="status">Starting WebGPU…</p>
+<div class="controls" id="background-controls">
+  <label>Shader <select id="preset"><option>Ink</option><option>Rain</option><option>Mist</option><option>Tide</option></select></label>
+  <label>Palette <select id="palette"><option value="0">Deep navy</option><option value="1">Charcoal</option></select></label>
+  <label>Speed <input id="speed" type="range" min="0" max="1" value=".18" step=".01"></label>
+  <label>Contrast <input id="contrast" type="range" min=".2" max="2" value="1" step=".01"></label>
+  <label>Scale <input id="scale" type="range" min=".25" max="3" value="1" step=".01"></label>
+</div>
+<div class="controls" id="focus-controls" hidden>
+  <label>Width <input id="width" type="range" min="1" max="24" value="12"></label>
+  <label>Colour <input id="colour" type="color" value="#1457ff"></label>
+  <label>Intensity <input id="intensity" type="range" min="0.1" max="2" value="1" step=".05"></label>
+  <label>Falloff <input id="falloff" type="range" min=".25" max="3" value="1" step=".05"></label>
+  <label>Duration (ms) <input id="duration" type="range" min="50" max="1200" value="300" step="10"></label>
+</div>
+<script type="module">
+const get = id => document.getElementById(id);
+const number = id => Number(get(id).value);
+const status = get("status");
+const stage = get("stage");
+const canvas = document.querySelector("canvas");
+const windows = [...document.querySelectorAll(".window")];
+const focused = () => get("effect").value === "focus";
+
+async function source(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error("Could not load " + path);
+  return response.text();
+}
+
+async function run() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error("Open this page from localhost in a browser with WebGPU enabled.");
+  const device = await adapter.requestDevice();
+  let frameRequest;
+  function stopped(message) {
+    cancelAnimationFrame(frameRequest);
+    status.textContent = message;
+    console.error(message);
+  }
+  device.lost.then(info => stopped("WebGPU device lost. " + info.message));
+  device.addEventListener("uncapturederror", event => stopped(event.error.message));
+  const context = canvas.getContext("webgpu");
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({device, format, alphaMode: "premultiplied"});
+  const [fullscreen, background, focusSource, ...presets] = await Promise.all([
+    "../src/fullscreen.wgsl", "../src/background.wgsl", "../src/focus-pulse.wgsl",
+    ...["ink", "rain", "mist", "tide"].map(name => "./shaders/" + name + ".wgsl"),
+  ].map(source));
+  const vertex = device.createShaderModule({code: fullscreen});
+  const tuning = "@group(1) @binding(0) var<uniform> tune: array<vec4f, 2>;\n";
+  const layout = device.createBindGroupLayout({entries: [
+    {binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {type: "uniform"}},
+  ]});
+  const buffers = [80, 32].map(size => device.createBuffer({
+    size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  }));
+  const groups = buffers.map(buffer => device.createBindGroup({
+    layout, entries: [{binding: 0, resource: {buffer}}],
+  }));
+  const pipelineLayout = device.createPipelineLayout({bindGroupLayouts: [layout, layout]});
+  function makePipeline(code) {
+    const module = device.createShaderModule({code: tuning + code});
+    return device.createRenderPipelineAsync({
+      layout: pipelineLayout,
+      vertex: {module: vertex, entryPoint: "vs_main"},
+      fragment: {module, entryPoint: "fs_main", targets: [{format}]},
+    });
+  }
+
+  function backgroundControls(code) {
+    return code.replace(/const (BG_SCALE|BG_CONTRAST): f32 = ([^;]+);/g, "")
+      .replace(/\bBG_SCALE\b/g, "(" + code.match(/const BG_SCALE: f32 = ([^;]+)/)[1] + " * tune[0].x)")
+      .replace(/\bBG_CONTRAST\b/g, "(" + code.match(/const BG_CONTRAST: f32 = ([^;]+)/)[1] + " * tune[0].y)")
+      .replace("col * vig", "mix(col, vec3f(dot(col, vec3f(0.21, 0.72, 0.07))), tune[0].z) * vig");
+  }
+  const focusCode = focusSource
+    .replace("let halo_width = 12.;", "let halo_width = tune[0].x;")
+    .replace("63. * halo_width", "63. * tune[0].y * halo_width")
+    .replace("core*0.88 + halo*0.49 + anchor*0.32", "(core*0.88 + halo*0.49 + anchor*0.32) * tune[0].z")
+    .replace("vec3(0.08, 0.34, 1.)", "tune[1].rgb");
+  const [focusPipeline, ...backgroundPipelines] = await Promise.all([
+    makePipeline(focusCode), ...presets.map(code => makePipeline(background + "\n" + backgroundControls(code))),
+  ]);
+
+  let active = null, tail = null, selected = null, time = 0, last = null;
+  windows.forEach(window => window.addEventListener("pointerenter", () => {
+    if (selected === window) return;
+    selected = window;
+    const now = performance.now();
+    tail = active && now < active.start + active.duration
+      ? {window: active.window, age: (now - active.start) / active.duration, start: now} : null;
+    active = {window, start: now, duration: number("duration")};
+  }));
+
+  function showMode() {
+    windows.forEach(window => window.hidden = !focused());
+    get("background-controls").hidden = focused();
+    get("focus-controls").hidden = !focused();
+    active = tail = selected = null;
+    status.textContent = focused() ? "Move the pointer between windows to trigger focus." : "";
+  }
+  get("effect").addEventListener("change", showMode);
+  get("preset").addEventListener("change", () => {
+    get("speed").value = [0.18, 0.32, 0.10, 0.14][get("preset").selectedIndex];
+    time = 0;
+  });
+  showMode();
+
+  function draw(now) {
+    const viewport = stage.getBoundingClientRect();
+    const scale = Math.min(window.devicePixelRatio, 2);
+    const width = Math.max(1, Math.round(viewport.width * scale));
+    const height = Math.max(1, Math.round(viewport.height * scale));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const frame = new Float32Array(20);
+    const options = new Float32Array(8);
+    if (focused()) {
+      frame.set([viewport.width, viewport.height, scale, 0]);
+      function writeWave(wave, age, gain, offset) {
+        const r = wave.window.getBoundingClientRect();
+        frame.set([r.x - viewport.x, r.y - viewport.y, r.width, r.height, age, gain], offset);
+      }
+      if (tail && now < tail.start + 40) writeWave(tail, tail.age, 1 - (now - tail.start) / 40, 4);
+      if (active && now < active.start + active.duration) {
+        writeWave(active, Math.max(0, (now - active.start) / active.duration), 1, 12);
+      }
+      const colour = get("colour").value.match(/[a-f0-9]{2}/gi).map(channel => parseInt(channel, 16) / 255);
+      options.set([number("width"), number("falloff"), number("intensity"), 0, ...colour]);
+    } else {
+      time += Math.min(50, now - (last ?? now)) * number("speed") / 1000;
+      frame.set([width, height, time]);
+      options.set([number("scale"), number("contrast"), number("palette")]);
+    }
+    last = now;
+    device.queue.writeBuffer(buffers[0], 0, frame);
+    device.queue.writeBuffer(buffers[1], 0, options);
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({colorAttachments: [{
+      view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store",
+      clearValue: [0, 0, 0, 0],
+    }]});
+    pass.setPipeline(focused() ? focusPipeline : backgroundPipelines[get("preset").selectedIndex]);
+    groups.forEach((group, index) => pass.setBindGroup(index, group));
+    pass.draw(3);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    frameRequest = requestAnimationFrame(draw);
+  }
+  frameRequest = requestAnimationFrame(draw);
+}
+
+run().catch(error => { status.textContent = error.message; console.error(error); });
+</script>
+</html>

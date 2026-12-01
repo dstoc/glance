@@ -59,7 +59,7 @@ fn rapid_focus_changes_keep_only_the_latest_two_rectangles() {
 #[test]
 fn retiring_an_expired_wave_does_not_resurrect_it() {
     let start = Instant::now();
-    let end = start + PULSE;
+    let end = start + DEFAULT_DURATION;
     let mut pulses = Pulses::default();
     pulses.start(target("DP-1", 1), start);
     pulses.retire(end);
@@ -81,4 +81,26 @@ fn retired_outputs_cannot_resume_a_pulse_after_hotplug() {
     assert_eq!(pulses.samples("DP-1", switched), [None, None]);
     assert_eq!(pulses.samples("DP-2", switched), [None, None]);
     assert_eq!(pulses.deadline(switched), None);
+}
+
+#[test]
+fn configured_duration_applies_to_new_pulses_and_keeps_the_tail_length() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut pulses = Pulses::default();
+    pulses.set_duration(Duration::from_millis(600));
+    pulses.start(target("DP-1", 1), start);
+    pulses.set_duration(Duration::from_millis(100));
+    assert_eq!(pulses.samples("DP-1", at(300))[1].unwrap().age, 0.5);
+    pulses.start(target("DP-1", 2), at(300));
+    let [Some(tail), Some(active)] = pulses.samples("DP-1", at(320)) else {
+        panic!("expected both pulses")
+    };
+    assert_eq!((tail.age, tail.gain), (0.5, 0.5));
+    assert!((active.age - 0.2).abs() < f32::EPSILON);
+    assert_eq!(pulses.deadline(at(340)), Some(at(400)));
+    assert_eq!(pulses.samples("DP-1", at(400)), [None; 2]);
+    pulses.clear();
+    pulses.start(target("DP-1", 3), at(500));
+    assert_eq!(pulses.deadline(at(500)), Some(at(600)));
 }

@@ -1,12 +1,61 @@
 use super::*;
-use crate::{gpu::Target, pulse::Pulses};
+use crate::{
+    gpu::{Shader, Target},
+    pulse::Pulses,
+};
 use calloop::channel;
-use std::{thread, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(super) enum EffectGpu {
     Starting,
-    Ready(Gpu),
+    Ready(Box<Gpu>),
     Unavailable,
+}
+
+#[derive(Default)]
+pub(super) struct ShaderFile {
+    source: Option<(PathBuf, std::result::Result<String, String>)>,
+    dirty: bool,
+    pub(super) shader: Option<Shader>,
+    pub(super) revision: u64,
+}
+
+impl ShaderFile {
+    fn read(&mut self, path: Option<&Path>) {
+        let source = path.map(|path| {
+            (
+                path.to_owned(),
+                std::fs::read_to_string(path).map_err(|error| error.to_string()),
+            )
+        });
+        if source != self.source {
+            self.source = source;
+            self.dirty = true;
+        }
+    }
+
+    fn compile(&mut self, compile: impl FnOnce(&str) -> std::result::Result<Shader, String>) {
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
+        self.shader = match &self.source {
+            None => None,
+            Some((path, source)) => {
+                match source.as_deref().map_err(Clone::clone).and_then(compile) {
+                    Ok(shader) => Some(shader),
+                    Err(error) => {
+                        eprintln!("glance: {}: {error}", path.display());
+                        return;
+                    }
+                }
+            }
+        };
+        self.revision = self.revision.wrapping_add(1);
+    }
 }
 
 pub(super) struct Effect {
@@ -15,6 +64,68 @@ pub(super) struct Effect {
     pub(super) size: Size,
     pub(super) frame_pending: bool,
     target: Option<Target>,
+}
+
+impl Effect {
+    pub(super) fn new(
+        compositor: &WlCompositor,
+        layers: &ZwlrLayerShellV1,
+        queue: &QueueHandle<Display>,
+        proxy: &wl_output::WlOutput,
+        id: u32,
+        layer: Layer,
+        name: &str,
+    ) -> Self {
+        let surface = compositor.create_surface(queue, ());
+        let role = layers.get_layer_surface(&surface, Some(proxy), layer, name.into(), queue, id);
+        role.set_size(0, 0);
+        role.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        role.set_exclusive_zone(-1);
+        role.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let empty = compositor.create_region(queue, ());
+        surface.set_input_region(Some(&empty));
+        empty.destroy();
+        surface.commit();
+        Self {
+            surface,
+            role,
+            size: (0, 0),
+            frame_pending: false,
+            target: None,
+        }
+    }
+
+    pub(super) fn configured(&self) -> bool {
+        self.size.0 > 0 && self.size.1 > 0
+    }
+
+    pub(super) fn request_frame(&mut self, queue: &QueueHandle<Display>, id: u32) {
+        self.surface.frame(queue, (id, self.surface.clone()));
+        self.frame_pending = true;
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        context: (&Gpu, &Connection),
+        shader: &Shader,
+        scale: u32,
+        transparent: bool,
+        values: impl FnOnce(bool) -> [f32; 20],
+    ) -> std::result::Result<bool, String> {
+        let (gpu, connection) = context;
+        if self.target.is_none() {
+            // SAFETY: Effect::drop releases the target before destroying the native surface.
+            self.target = Some(unsafe { gpu.target(connection, &self.surface, transparent) }?);
+        }
+        self.surface.set_buffer_scale(scale as i32);
+        gpu.draw(
+            self.target.as_mut().unwrap(),
+            self.size,
+            scale,
+            shader,
+            values,
+        )
+    }
 }
 
 impl Drop for Effect {
@@ -36,9 +147,9 @@ impl Display {
             .insert_source(ready, move |msg, _, app| {
                 let state = display(app);
                 match msg {
-                    channel::Event::Msg(Ok(gpu)) => state.gpu = EffectGpu::Ready(gpu),
+                    channel::Event::Msg(Ok(gpu)) => state.gpu = EffectGpu::Ready(Box::new(gpu)),
                     channel::Event::Msg(Err(e)) => {
-                        eprintln!("glance: focus pulse unavailable: {e}");
+                        eprintln!("glance: shader effects unavailable: {e}");
                         state.gpu = EffectGpu::Unavailable;
                     }
                     channel::Event::Closed if matches!(state.gpu, EffectGpu::Starting) => {
@@ -58,10 +169,25 @@ impl Display {
         !matches!(self.gpu, EffectGpu::Unavailable)
     }
 
+    pub fn configure_effects(
+        &mut self,
+        focus: Option<&Path>,
+        background: Option<(&Path, f32, Duration)>,
+    ) {
+        self.focus_shader.read(focus);
+        self.background_shader
+            .read(background.map(|(path, ..)| path));
+        self.background_settings = background.map(|(_, speed, interval)| (speed, interval));
+    }
+
     pub fn update_effects(&mut self, pulses: &Pulses, now: Instant) {
         let EffectGpu::Ready(gpu) = &self.gpu else {
             return;
         };
+        self.focus_shader.compile(|source| gpu.focus_shader(source));
+        self.background_shader
+            .compile(|source| gpu.background_shader(source));
+
         for (&id, out) in &mut self.outputs {
             let Some(name) = &out.name else { continue };
             let waves = pulses.samples(name, now);
@@ -74,67 +200,39 @@ impl Display {
                 continue;
             }
             let effect = out.effect.get_or_insert_with(|| {
-                let surface = self.compositor.create_surface(&self.queue, ());
-                let role = self.layers.get_layer_surface(
-                    &surface,
-                    Some(&out.proxy),
-                    Layer::Overlay,
-                    "glance-focus".into(),
+                Effect::new(
+                    &self.compositor,
+                    &self.layers,
                     &self.queue,
+                    &out.proxy,
                     id,
-                );
-                role.set_size(0, 0);
-                role.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
-                // Ignore reserved desktop space so shader coordinates cover the whole output.
-                role.set_exclusive_zone(-1);
-                role.set_keyboard_interactivity(KeyboardInteractivity::None);
-                let empty = self.compositor.create_region(&self.queue, ());
-                surface.set_input_region(Some(&empty));
-                empty.destroy();
-                surface.commit();
-                Effect {
-                    surface,
-                    role,
-                    size: (0, 0),
-                    frame_pending: false,
-                    target: None,
-                }
+                    Layer::Overlay,
+                    "glance-focus",
+                )
             });
-            if effect.frame_pending || effect.size.0 == 0 || effect.size.1 == 0 {
+            if effect.frame_pending || !effect.configured() {
                 continue;
             }
-            let draw = (|| {
-                if effect.target.is_none() {
-                    // SAFETY: Effect::drop releases the target before destroying this surface.
-                    effect.target = Some(unsafe { gpu.target(&self.connection, &effect.surface) }?);
-                }
-                effect.surface.set_buffer_scale(out.scale as i32);
-                // Queue the callback before wgpu presents and commits the native surface.
-                effect
-                    .surface
-                    .frame(&self.queue, (id, effect.surface.clone()));
-                effect.frame_pending = true;
-                gpu.draw(
-                    effect.target.as_mut().unwrap(),
-                    effect.size,
-                    out.scale,
-                    waves,
-                )
-            })();
-            match draw {
+            effect.request_frame(&self.queue, id);
+            let size = effect.size;
+            let shader = self
+                .focus_shader
+                .shader
+                .as_ref()
+                .unwrap_or(&gpu.builtin_focus);
+            match effect.draw((gpu, &self.connection), shader, out.scale, true, |alpha| {
+                Gpu::focus_values(size, out.scale, waves, alpha)
+            }) {
                 Ok(true) => {}
                 Ok(false) => effect.surface.commit(),
                 Err(e) => {
                     eprintln!("glance: focus pulse on {name}: {e}");
-                    // Unrecoverable presentation failure. Retire all effect surfaces
-                    // and let the independent shared-memory status panels continue.
-                    for output in self.outputs.values_mut() {
-                        output.effect = None;
-                    }
-                    self.gpu = EffectGpu::Unavailable;
-                    return;
+                    out.effect = None;
+                    out.effect_closed = true;
                 }
             }
         }
+
+        self.update_backgrounds(now);
     }
 }

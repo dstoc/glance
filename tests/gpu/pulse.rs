@@ -12,7 +12,7 @@ const WINDOW: Rect = Rect {
 };
 
 // Read back the same render pass that is presented on a Wayland surface.
-fn capture(gpu: &Gpu, samples: [Option<Sample>; 2]) -> Vec<u8> {
+fn capture_shader(gpu: &Gpu, shader: &Shader, values: [f32; 20]) -> Vec<u8> {
     let extent = wgpu::Extent3d {
         width: SIZE.0,
         height: SIZE.1,
@@ -29,13 +29,11 @@ fn capture(gpu: &Gpu, samples: [Option<Sample>; 2]) -> Vec<u8> {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    gpu.render_frame(
+    gpu.render(
         &texture.create_view(&Default::default()),
         format,
-        SIZE,
-        1,
-        samples,
-        false,
+        shader,
+        values,
     );
     let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("focus pulse readback"),
@@ -69,6 +67,14 @@ fn capture(gpu: &Gpu, samples: [Option<Sample>; 2]) -> Vec<u8> {
     let bytes = slice.get_mapped_range().to_vec();
     staging.unmap();
     bytes
+}
+
+fn capture(gpu: &Gpu, samples: [Option<Sample>; 2]) -> Vec<u8> {
+    capture_shader(
+        gpu,
+        &gpu.builtin_focus,
+        Gpu::focus_values(SIZE, 1, samples, false),
+    )
 }
 
 fn save_png(path: &Path, pixels: &[u8]) {
@@ -172,4 +178,49 @@ fn focus_halo_fades_in_place_outside_the_focused_window() {
         0,
         "mask the old rim inside the new window"
     );
+}
+
+#[test]
+fn exported_wallpapers_render_and_invalid_overrides_do_not_poison_gpu() {
+    let gpu = match Gpu::new() {
+        Ok(gpu) => gpu,
+        Err(_) if std::env::var("GLANCE_TEST_GPU").as_deref() != Ok("1") => return,
+        Err(error) => panic!("{error}"),
+    };
+    assert!(gpu.background_shader("fn shade() {}").is_err());
+    assert!(gpu.focus_shader("bad WGSL").is_err());
+    let focus = gpu.focus_shader(FOCUS).unwrap();
+    assert_eq!(
+        capture_shader(&gpu, &focus, [0.0; 20]),
+        capture(&gpu, [None; 2])
+    );
+    for (name, source) in [
+        ("ink", include_str!("../../examples/shaders/ink.wgsl")),
+        ("rain", include_str!("../../examples/shaders/rain.wgsl")),
+        ("mist", include_str!("../../examples/shaders/mist.wgsl")),
+        ("tide", include_str!("../../examples/shaders/tide.wgsl")),
+    ] {
+        let shader = gpu
+            .background_shader(source)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut values = [0.0; 20];
+        values[..2].copy_from_slice(&[SIZE.0 as f32, SIZE.1 as f32]);
+        let first = capture_shader(&gpu, &shader, values);
+        assert!(first.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
+        assert!(
+            first
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[2] > pixel[0])
+        );
+        values[2] = 4.0;
+        let later = capture_shader(&gpu, &shader, values);
+        assert_ne!(first, later, "{name} should animate");
+        if let Some(directory) = std::env::var_os("GLANCE_SCREENSHOT_DIR") {
+            let path = Path::new(&directory);
+            fs::create_dir_all(path).unwrap();
+            save_png(&path.join(format!("background-{name}.png")), &first);
+        }
+    }
 }
