@@ -243,8 +243,9 @@ duration_ms = 900
         save(wallpaper, "invalid shader")
         eventually("background shader error", lambda: "wallpaper.wgsl:" in trace.read_text())
         assert all(counters(output) == still[output] for output in outputs)
-        save(wallpaper, "fn shade(uv: vec2f, res: vec2f, time: f32) -> vec3f {"
-                        "return vec3f(0.75, 0.0, 0.0); }")
+        # Exercise an in-place save as well as the atomic renames above.
+        wallpaper.write_text("fn shade(uv: vec2f, res: vec2f, time: f32) -> vec3f {"
+                            "return vec3f(0.75, 0.0, 0.0); }")
         eventually("red still on the exposed workspace",
                    lambda: b"\xbf\x00\x00" * 8 in frame(primary))
         time.sleep(0.2)
@@ -279,7 +280,23 @@ duration_ms = 900
         first.terminate()
         second.terminate()
         assert not stile("get", "state")["exclusive_layer_focus"]
-        print("Confirmed per-output wallpaper occlusion, FPS cap, static mode and shader reloads",
+        def change_peer(**settings):
+            stile("output", "configure", "--json", json.dumps({"name": peer, **settings}))
+
+        change_peer(scale=2)
+        eventually("wallpaper buffer at scale 2", lambda:
+                   f"{surfaces[peer]}.set_buffer_scale(2)" in trace.read_text())
+        eventually("red still after rescaling", lambda: b"\xbf\x00\x00" * 8 in frame(peer))
+        layer_count = trace.read_text().count('"glance-background"')
+        for enabled in (False, True):
+            change_peer(enabled=enabled)
+            eventually("wallpaper output configuration", lambda: any(
+                row["name"] == peer and row["enabled"] == enabled
+                for row in stile("get", "outputs")))
+        eventually("new background surface after hotplug", lambda:
+                   trace.read_text().count('"glance-background"') > layer_count)
+        eventually("red still after hotplug", lambda: b"\xbf\x00\x00" * 8 in frame(peer))
+        print("Confirmed wallpaper occlusion, FPS cap, static mode, reloads, scaling and hotplug",
               flush=True)
 
     try:

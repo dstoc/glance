@@ -1,4 +1,4 @@
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -94,15 +94,19 @@ pub(crate) struct Files {
 
 impl Files {
     pub fn new(changed: impl Fn() + Send + 'static) -> notify::Result<Self> {
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            match event {
-                Ok(event) if !matches!(event.kind, EventKind::Access(access) if access != notify::event::AccessKind::Close(notify::event::AccessMode::Write)) => {
-                    changed()
-                }
+        // On Linux, ACCESS_CLOSE watches writes through close without reading a
+        // file between truncation and the completed save.
+        let events = EventKindMask::CREATE
+            | EventKindMask::REMOVE
+            | EventKindMask::MODIFY_NAME
+            | EventKindMask::ACCESS_CLOSE;
+        let watcher = RecommendedWatcher::new(
+            move |event: notify::Result<notify::Event>| match event {
+                Ok(_) => changed(),
                 Err(error) => eprintln!("glance: shader file watch: {error}"),
-                _ => {}
-            }
-        })?;
+            },
+            notify::Config::default().with_event_kinds(events),
+        )?;
         Ok(Self {
             watcher,
             directories: HashSet::new(),
