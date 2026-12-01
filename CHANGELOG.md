@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/dstoc/glance/compare/v0.1.4...v0.1.5) (2026-12-01)
+
+
+### Features
+
+* configure background and focus shaders ([#13](https://github.com/dstoc/glance/issues/13)) ([3f72e4f](https://github.com/dstoc/glance/commit/3f72e4f0f3198df852cc20077faef4e720dbb2f5))
+
 ## [0.1.4](https://github.com/dstoc/glance/compare/v0.1.3...v0.1.4) (2026-11-30)
 
 
